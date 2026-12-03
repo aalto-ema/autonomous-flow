@@ -9,17 +9,22 @@ from ui.qt.protocol_view import icon
 
 
 class PlumbingDrawing(QWidget):
-    def __init__(self):
+    def __init__(self, plumbing=RUNZE_PLUMBING):
         super().__init__()
         self.setMinimumHeight(174)
         self.setMaximumHeight(210)
         self.setAccessibleName("Runze plumbing and EmStat electrodes")
         self.paths = {}
         self.nodes = {}
-        sources = list(RUNZE_PLUMBING.selector_ports)
+        sources = sorted(plumbing.selector_ports, key=lambda p: p.source_kind is None)
+        source_count = sum(p.source_kind is not None for p in sources)
         for i, port in enumerate(sources):
-            left = i < 4
-            x, y = (115, 24 + i * 42) if left else (645, 24 + (i - 4) * 62)
+            left = i < source_count
+            x, y = (
+                (115, 20 + i * (150 / max(1, source_count - 1)))
+                if left
+                else (645, 24 + (i - source_count) * 62)
+            )
             self.nodes[port.key] = (x, y, f"{port.label} · {port.number}")
             self.paths[port.key] = [
                 (x + 88 if left else x - 88, y),
@@ -32,8 +37,16 @@ class PlumbingDrawing(QWidget):
             emstat=(865, 148, "EmStat"),
         )
         self.paths["pump"] = [(375, 27), (375, 100)]
-        self.paths["emstat"] = [(645, 148), (865, 148)]
-        self.paths["outlet"] = [(430, 27), (500, 27), (500, 86), (557, 86)]
+        self.paths["emstat"] = [
+            (self.nodes["flow_cell"][0], self.nodes["flow_cell"][1]),
+            (865, 148),
+        ]
+        self.paths["outlet"] = [
+            (430, 27),
+            (500, 27),
+            (500, self.nodes["waste"][1]),
+            (557, self.nodes["waste"][1]),
+        ]
         self.icons = {
             k: icon(a)
             for k, a in {
@@ -96,18 +109,21 @@ class PlumbingDrawing(QWidget):
                 QPen(QColor("#00796d" if active else "#a5b8bf"), 2 if active else 1)
             )
             p.drawRoundedRect(box, 8, 8)
-            self.icons[key].paint(p, int(box.left() + 6), int(y - 12), 24, 24)
+            self.icons.get(key, icon("prime")).paint(
+                p, int(box.left() + 6), int(y - 12), 24, 24
+            )
             p.setPen(QColor("#163942"))
             p.drawText(box.adjusted(32, 0, -2, 0), Qt.AlignmentFlag.AlignVCenter, label)
         p.end()
 
 
 class ApparatusView(QWidget):
-    def __init__(self):
+    def __init__(self, plumbing=RUNZE_PLUMBING):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.diagram = PlumbingDrawing()
+        self.plumbing = plumbing
+        self.diagram = PlumbingDrawing(plumbing)
         self.caption = QLabel("Waiting for instrument status…")
         self.caption.setTextFormat(Qt.TextFormat.PlainText)
         self.caption.setWordWrap(True)
@@ -149,7 +165,7 @@ class ApparatusView(QWidget):
             port = next(
                 (
                     p.key
-                    for p in RUNZE_PLUMBING.selector_ports
+                    for p in self.plumbing.selector_ports
                     if dest.startswith(p.label.lower())
                 ),
                 None,

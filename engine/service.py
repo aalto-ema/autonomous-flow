@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from adapters.session_repository import PortableSessionRepository
-from config.runze_setup import RUNZE_PLUMBING
+from config.plumbing_profile import load_plumbing, parse_plumbing, save_plumbing
 from controllers.emstat_controller import EmStatController
 from controllers.experiment_controller import ExperimentController
 from controllers.runze_controller import RunzeController
@@ -111,6 +111,7 @@ class ExperimentEngine:
                     "Simulation cannot use an existing unmarked experiment database. Choose a new simulation folder."
                 )
             mode_file.write_text(json.dumps({"simulation": bool(simulate)}))
+        self.plumbing = load_plumbing(self.root)
         self.simulation = simulate
         from config.instrument_profile import minimum_stroke_ml as configured_minimum
 
@@ -135,19 +136,19 @@ class ExperimentEngine:
             self.repository.replace_current_source_configuration(
                 entries=tuple(
                     SourceConfigurationEntry(p.number, p.key, None, p.key == "water")
-                    for p in RUNZE_PLUMBING.liquid_sources
+                    for p in self.plumbing.liquid_sources
                 ),
                 expected_revision=0,
             )
         if simulate:
             from adapters.simulated import SimulatedEmStat, SimulatedRunzeController
 
-            self.runze = SimulatedRunzeController(plumbing=RUNZE_PLUMBING)
+            self.runze = SimulatedRunzeController(plumbing=self.plumbing)
             instrument = SimulatedEmStat()
         else:
             from adapters.palmsens_worker import PalmSensWorker
 
-            self.runze = RunzeController(plumbing=RUNZE_PLUMBING)
+            self.runze = RunzeController(plumbing=self.plumbing)
             instrument = PalmSensWorker()
         self.protocol_tracker = ProtocolTracker()
         self.instrument = instrument
@@ -173,13 +174,32 @@ class ExperimentEngine:
             "engine": self,
         }
 
+    def configure_plumbing(self, payload):
+        if self.runze.connected or self.emstat.connected or self.experiment.busy:
+            raise ValueError("Disconnect both instruments before changing plumbing.")
+        if self.experiment.snapshot.workflow_phase not in {"ready", "inactive"}:
+            raise ValueError(
+                "Complete recovery and clear any prepared mixture before changing plumbing."
+            )
+        profile = parse_plumbing(payload)
+        current = self.repository.load_current_source_configuration()
+        entries = tuple(
+            SourceConfigurationEntry(p.number, p.key, None, p.key == "water")
+            for p in profile.liquid_sources
+        )
+        self.repository.replace_current_source_configuration(
+            entries=entries, expected_revision=current.revision
+        )
+        save_plumbing(self.root, profile)
+        return True
+
     def _refresh_protocol_sources(self):
         stocks = {stock.id: stock for stock in self.repository.list_source_stocks()}
         entries = {
             e.selector_port: e for e in self.experiment.source_configuration.entries
         }
         routes = {}
-        for route in RUNZE_PLUMBING.selector_ports:
+        for route in self.plumbing.selector_ports:
             entry = entries.get(route.number)
             stock = (
                 stocks.get(entry.source_stock_id)
