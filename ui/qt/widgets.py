@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QListView,
     QSizePolicy,
     QSpinBox,
     QStackedWidget,
@@ -35,8 +36,70 @@ class Tasks(QObject):
         threading.Thread(target=work, name=f"ui-{key}", daemon=True).start()
 
 
+class ChoiceBox(QComboBox):
+    """Readable popup width without forcing the closed form to expand."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setView(QListView())
+        self.view().setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.setMinimumContentsLength(12)
+        self.currentTextChanged.connect(self.setToolTip)
+
+    def showPopup(self):
+        metrics = self.fontMetrics()
+        width = (
+            max(
+                (
+                    metrics.horizontalAdvance(self.itemText(i))
+                    for i in range(self.count())
+                ),
+                default=120,
+            )
+            + 60
+        )
+        screen = self.screen()
+        self.view().setMinimumWidth(
+            min(max(self.width(), width), screen.availableGeometry().width() - 40)
+        )
+        super().showPopup()
+
+
+class NumericInput(QDoubleSpinBox):
+    """Direct numeric entry with a stable text area under native Qt styles."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.lineEdit().setGeometry(self.rect().adjusted(10, 4, -10, -4))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.lineEdit().setGeometry(self.rect().adjusted(10, 4, -10, -4))
+
+
+class IntegerInput(QSpinBox):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.lineEdit().setGeometry(self.rect().adjusted(10, 4, -10, -4))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.lineEdit().setGeometry(self.rect().adjusted(10, 4, -10, -4))
+
+
 def number(value, minimum: float = 0, maximum: float = 10000, decimals=4, suffix=""):
-    widget = QDoubleSpinBox()
+    widget = NumericInput()
     widget.setRange(minimum, maximum)
     widget.setDecimals(decimals)
     widget.setValue(value)
@@ -52,7 +115,7 @@ def number(value, minimum: float = 0, maximum: float = 10000, decimals=4, suffix
 
 
 def integer(value, minimum=1, maximum=1000):
-    widget = QSpinBox()
+    widget = IntegerInput()
     widget.setRange(minimum, maximum)
     widget.setValue(value)
     widget.setKeyboardTracking(False)
@@ -135,7 +198,7 @@ class MethodEditor(QWidget):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.kind = QComboBox()
+        self.kind = ChoiceBox()
         self.kind.addItems([d[0] for d in self.definitions])
         layout.addWidget(self.kind)
         self.pages = CurrentPageStack()
@@ -160,13 +223,13 @@ class MethodEditor(QWidget):
                 )
                 widget.setObjectName(key)
                 widget.setToolTip(title + suffix)
-                widget.valueChanged.connect(self.changed.emit)
+                widget.valueChanged.connect(lambda _: self.changed.emit())
                 values[key] = widget
                 form.addRow(title, widget)
             self.inputs.append(values)
             self.pages.addWidget(page)
         self.kind.currentIndexChanged.connect(self.pages.setCurrentIndex)
-        self.kind.currentIndexChanged.connect(self.changed.emit)
+        self.kind.currentIndexChanged.connect(lambda _: self.changed.emit())
 
         self.kind.currentIndexChanged.connect(self.pages.updateGeometry)
 
@@ -223,12 +286,16 @@ def table(headers):
     model = RowsModel(headers)
     view.setModel(model)
     view.setAlternatingRowColors(True)
+    view.setShowGrid(False)
+    view.setWordWrap(True)
+    view.verticalHeader().hide()
+    view.verticalHeader().setDefaultSectionSize(50)
     view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
     view.horizontalHeader().setStretchLastSection(True)
     return view, model
 
 
-class FractionInput(QDoubleSpinBox):
+class FractionInput(NumericInput):
     """Store fractions without changing engine precision; edit percentages."""
 
     def __init__(self, value=0.1):
