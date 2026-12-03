@@ -1044,6 +1044,11 @@ class MainWindow(QMainWindow):
             self.button("Suggest from past results (manual)…", self.suggest_recipe)
         )
 
+        from ui.qt.campaign_page import CampaignPage
+
+        self.campaign_page = CampaignPage(self)
+        self.experiment_tabs.addTab(self.campaign_page, "4  Autonomous campaign")
+
         self.proposal_count = 0
         self.fraction_note = self.note(group, "")
         self.batch_summary = self.note(layout, "One row prepares one fresh mixture.")
