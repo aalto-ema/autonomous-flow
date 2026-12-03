@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from config.runze_setup import RUNZE_PLUMBING
 from ui.qt.protocol_view import icon
@@ -112,7 +112,14 @@ class ApparatusView(QWidget):
         self.caption.setTextFormat(Qt.TextFormat.PlainText)
         self.caption.setWordWrap(True)
         layout.addWidget(self.diagram)
-        layout.addWidget(self.caption)
+        detail = QHBoxLayout()
+        self.symbol = QLabel()
+        self.symbol.setFixedSize(32, 32)
+        detail.addWidget(self.symbol)
+        detail.addWidget(self.caption, 1)
+        layout.addLayout(detail)
+        self.telemetry = QLabel()
+        layout.addWidget(self.telemetry)
         self.setToolTip(
             "Lines show configured plumbing. Moving dots follow a running command; liquid delivery is not sensed."
         )
@@ -124,6 +131,16 @@ class ApparatusView(QWidget):
         moving = {}
         state = s.experiment
         caption = "Waiting for a protocol step"
+        self.symbol.setPixmap(icon(step.action if step else "wait").pixmap(30, 30))
+        if s.runze_connected and s.runze is not None:
+            port = s.runze.selector.current_port
+            volume = s.runze.syringe.volume_ml
+            reading = f"{volume:.3f} mL" if volume is not None else "unknown"
+            self.telemetry.setText(
+                f"Last instrument report   ·   Selector port {port if port is not None else 'unknown'}   ·   Syringe {reading}"
+            )
+        else:
+            self.telemetry.setText("Pump disconnected")
         if step:
             caption = f"{step.title} · {step.status.capitalize()}   |   {step.liquid}   |   {step.route}"
             dest = step.route.split("→")[-1].strip().lower()
