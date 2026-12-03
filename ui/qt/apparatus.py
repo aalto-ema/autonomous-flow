@@ -8,14 +8,16 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from config.runze_setup import RUNZE_PLUMBING
-from ui.qt.connections import load_connections, route_edges
+from ui.qt.connections import commanded_route, load_connections
 from ui.qt.protocol_view import icon
 
 
 class PlumbingDrawing(QWidget):
     def __init__(self, plumbing=RUNZE_PLUMBING, *, layout_path=None, editable=False):
         super().__init__()
-        self.layout_path = layout_path
+        self.layout_path = (
+            layout_path.with_name("apparatus-layout-v2.json") if layout_path else None
+        )
         self.editable = editable
         self.reduced_motion = False
         self.dragging = None
@@ -31,28 +33,26 @@ class PlumbingDrawing(QWidget):
         self.paths = {}
         self.nodes = {}
         sources = [p for p in plumbing.selector_ports if p.source_kind]
-        self.diagram_height = max(190, 44 * len(sources) + 10)
+        self.diagram_height = max(370, 44 * len(sources) + 100)
         self.setMinimumHeight(self.diagram_height)
         self.setMaximumHeight(self.diagram_height + 20)
         for i, port in enumerate(sources):
-            self.nodes[port.key] = (
-                95,
-                22 + i * ((self.diagram_height - 44) / max(1, len(sources) - 1)),
-                f"{port.label} · {port.number}",
-            )
+            self.nodes[port.key] = (95, 22 + i * 44, f"{port.label} · {port.number}")
         for port in plumbing.selector_ports:
             if port.destination_kind:
                 position = {
-                    "mixing_vessel": (415, 105),
-                    "flow_cell": (735, 105),
-                    "waste": (860, 165),
+                    "mixing_vessel": (600, 60),
+                    "flow_cell": (600, 150),
+                    "waste": (600, 260),
                 }[port.destination_kind]
-                self.nodes[port.key] = (*position, port.label)
+                self.nodes[port.key] = (*position, f"{port.label} · {port.number}")
         self.nodes.update(
-            selector=(255, 105, "Selector"),
-            pump_valve=(575, 105, "3-way valve"),
-            pump=(575, 28, "Syringe"),
-            emstat=(860, 28, "EmStat"),
+            selector=(350, 150, "SV07 selector"),
+            pump_valve=(350, 260, "Syringe valve"),
+            pump=(130, 260, "SY01B syringe"),
+            outlet_waste=(350, 340, "Outlet waste"),
+            cell_waste=(830, 150, "Cell effluent"),
+            emstat=(830, 60, "EmStat"),
         )
         self.icons = {
             k: icon(a)
@@ -60,6 +60,8 @@ class PlumbingDrawing(QWidget):
                 "selector": "select",
                 "pump": "aspirate",
                 "pump_valve": "select",
+                "outlet_waste": "drain",
+                "cell_waste": "drain",
                 "emstat": "measure",
                 "flow_cell": "load_cell",
                 "mixing": "prepare",
@@ -193,6 +195,21 @@ class PlumbingDrawing(QWidget):
                 p.setPen(pen)
             for a, b in zip(points, points[1:]):
                 p.drawLine(QPointF(*a), QPointF(*b))
+            edge = self.connections[int(key)]
+            if {edge["source"], edge["target"]} == {"selector", "pump_valve"}:
+                a, b = points[0], points[-1]
+                p.setPen(QColor("#526579"))
+                p.drawText(
+                    QRectF((a[0] + b[0]) / 2 + 10, (a[1] + b[1]) / 2 - 12, 160, 24),
+                    "Common line / inlet",
+                )
+            elif {edge["source"], edge["target"]} == {"pump_valve", "outlet_waste"}:
+                a, b = points[0], points[-1]
+                p.setPen(QColor("#526579"))
+                p.drawText(
+                    QRectF((a[0] + b[0]) / 2 + 10, (a[1] + b[1]) / 2 - 12, 150, 24),
+                    "Syringe outlet",
+                )
             if key in self.moving:
                 a, b = points[0], points[-1]
                 if not self.moving[key]:
@@ -223,11 +240,7 @@ class PlumbingDrawing(QWidget):
                 )
         for key, (x, y, label) in self.nodes.items():
             active = key in self.active
-            w = (
-                160
-                if key in {p.key for p in self.plumbing.selector_ports if p.source_kind}
-                else 112
-            )
+            w = 170
             box = QRectF(x - w / 2, y - 17, w, 34)
             p.setBrush(QColor("#d2f3e8" if active else "#ffffff"))
             p.setPen(
@@ -335,41 +348,11 @@ class ApparatusView(QWidget):
             )
             moving.clear()
 
-        def resolve(text):
-            text = text.lower()
-            if "waste" in text:
-                return "waste"
-            if "syringe" in text:
-                return "pump"
-            if "common line" in text:
-                return "pump_valve"
-            for port in self.plumbing.selector_ports:
-                if port.label.lower() in text or f"port {port.number}" in text:
-                    return port.key
-            return None
-
-        moving = {}
-        if (
-            step
-            and step.status == "running"
-            and step.action not in {"measure", "wait", "select", "pause", "stop"}
-        ):
-            parts = step.route.split("→")
-            if len(parts) >= 2:
-                start, end = resolve(parts[0]), resolve(parts[-1])
-                if start and end:
-                    moving = dict(route_edges(self.diagram.connections, start, end))
-            elif step.action in {"aspirate", "prime", "condition"}:
-                start = resolve(step.route)
-                if start:
-                    moving = dict(route_edges(self.diagram.connections, start, "pump"))
-            if step.action == "flow":
-                mixing = next(
-                    p.key
-                    for p in self.plumbing.selector_ports
-                    if p.destination_kind == "mixing_vessel"
-                )
-                moving = dict(route_edges(self.diagram.connections, mixing, "waste"))
+        moving = (
+            dict(commanded_route(self.diagram.connections, self.plumbing, step))
+            if step
+            else {}
+        )
         if (
             state.workflow_phase == "recovery_required"
             or state.manual_play_state == "paused"

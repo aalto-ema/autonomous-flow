@@ -129,7 +129,7 @@ class SimulationRefinementTests(unittest.TestCase):
             if p.destination_kind == "mixing_vessel"
         )
         forward = route_edges(edges, mixing, "waste")
-        self.assertEqual(len(forward), 3)
+        self.assertEqual(len(forward), 2)
         backward = route_edges(edges, "waste", mixing)
         self.assertEqual(
             backward, [(key, not direction) for key, direction in reversed(forward)]
@@ -140,7 +140,9 @@ class SimulationRefinementTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "connections.json"
             edited = [e for e in edges if e["target"] != "waste"]
-            path.write_text(json.dumps({"nodes": list(nodes), "connections": edited}))
+            path.write_text(
+                json.dumps({"version": 2, "nodes": list(nodes), "connections": edited})
+            )
             loaded = load_connections(path, RUNZE_PLUMBING, nodes)
             self.assertEqual(route_edges(loaded, mixing, "waste"), [])
 

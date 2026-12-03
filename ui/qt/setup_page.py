@@ -96,7 +96,7 @@ def build_setup(w):
     tabs.addTab(apparatus, "Apparatus")
     w.note(
         apparatus_layout,
-        "Apparatus map: source bottles → source selector → mixing vessel → three-way syringe valve → flow cell → waste. Edit tubing connections to match your setup. Dashed links are electrical; port assignments and calibrated transfer routines remain separate.",
+        "Code-derived plumbing: the syringe inlet connects to the selector common line. Bottles, mixing vessel, flow cell and selector waste each occupy their own selector port. The syringe outlet and cell effluent discharge separately to waste. Dashed links are electrical.",
     )
     apparatus_layout.addWidget(
         ApparatusView(
@@ -107,7 +107,7 @@ def build_setup(w):
     )
     w.note(
         apparatus_layout,
-        "Drag components to arrange the diagram. Layout changes do not change physical connections; use Edit apparatus for routing.",
+        "Drag components to arrange the diagram. The drawing shows tubing, not simultaneous open paths: the selector connects one port at a time. Editing this map does not change device commands.",
     )
 
     def edit_connections():

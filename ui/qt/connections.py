@@ -19,21 +19,58 @@ from ui.qt.widgets import ChoiceBox
 
 
 def default_connections(plumbing):
-    mixing = next(
-        p.key for p in plumbing.selector_ports if p.destination_kind == "mixing_vessel"
+    """Fluid paths assumed by RunzeFluidics; waste ends are separate terminals."""
+    cell = next(
+        p.key for p in plumbing.selector_ports if p.destination_kind == "flow_cell"
     )
     return [
-        dict(source=p.key, target="selector", kind="liquid")
+        dict(source="selector", target=p.key, kind="liquid")
         for p in plumbing.selector_ports
-        if p.source_kind
     ] + [
-        dict(source="selector", target=mixing, kind="liquid"),
-        dict(source=mixing, target="pump_valve", kind="liquid"),
+        dict(source="selector", target="pump_valve", kind="liquid"),
         dict(source="pump_valve", target="pump", kind="liquid"),
-        dict(source="pump_valve", target="flow_cell", kind="liquid"),
-        dict(source="flow_cell", target="waste", kind="liquid"),
-        dict(source="flow_cell", target="emstat", kind="electrical"),
+        dict(source="pump_valve", target="outlet_waste", kind="liquid"),
+        dict(source=cell, target="cell_waste", kind="liquid"),
+        dict(source=cell, target="emstat", kind="electrical"),
     ]
+
+
+def commanded_route(edges, plumbing, step):
+    """Animate the current stroke, not an imaginary source-to-destination bypass."""
+
+    def resolve(text):
+        text = text.lower()
+        if "outlet" in text:
+            return "outlet_waste"
+        if "syringe" in text:
+            return "pump"
+        if "common line" in text:
+            return "pump_valve"
+        for port in plumbing.selector_ports:
+            if port.label.lower() in text or f"port {port.number}" in text:
+                return port.key
+        return None
+
+    if step.status != "running":
+        return []
+    parts = step.route.split("→")
+    if step.action in {"aspirate", "prime", "condition"}:
+        start = resolve("outlet" if "from outlet" in step.detail.lower() else parts[0])
+        return route_edges(edges, start, "pump") if start else []
+    if step.action == "flow":
+        return route_edges(edges, "pump", "cell_waste")
+    if step.action in {
+        "dispense",
+        "drain",
+        "transfer",
+        "load_cell",
+        "displace",
+        "chase_air",
+        "chase_water",
+    }:
+        end = resolve(parts[-1])
+        return route_edges(edges, "pump", end) if end else []
+    return []
 
 
 def load_connections(path, plumbing, nodes):
@@ -41,11 +78,15 @@ def load_connections(path, plumbing, nodes):
     if path is None or not path.exists():
         return defaults
     data = json.loads(path.read_text())
+    # Version 1 drawings encoded the superseded vessel-through-flow topology.
+    # Keep the original file available, but display code-derived paths until resaved.
+    if data.get("version", 1) < 2:
+        return defaults
     edges = validate_connections(data["connections"], nodes)
     # Newly configured source ports become visible without discarding edited links.
     old_nodes = set(data.get("nodes", nodes))
     edges += [
-        e for e in defaults if e["source"] not in old_nodes and e["source"] in nodes
+        e for e in defaults if e["target"] not in old_nodes and e["target"] in nodes
     ]
     return edges
 
@@ -96,7 +137,7 @@ class ConnectionEditor(QDialog):
         self.resize(820, 650)
         layout = QVBoxLayout(self)
         text = QLabel(
-            "Describe actual tubing and electrical connections. The three-way pump valve has inlet, syringe and outlet branches. This map controls the drawing and flow arrows; device transfer routines and calibrated port assignments are unchanged."
+            "Describe actual tubing and electrical connections. The syringe inlet connects to the selector common line; its outlet connects to waste. Vessel, cell and selector waste are separate selector branches. This map controls the drawing and flow arrows; device transfer routines and calibrated port assignments are unchanged."
         )
         text.setWordWrap(True)
         layout.addWidget(text)
@@ -171,7 +212,7 @@ class ConnectionEditor(QDialog):
             temporary = self.path.with_suffix(".tmp")
             temporary.write_text(
                 json.dumps(
-                    {"version": 1, "nodes": list(self.nodes), "connections": edges},
+                    {"version": 2, "nodes": list(self.nodes), "connections": edges},
                     indent=2,
                 )
             )
