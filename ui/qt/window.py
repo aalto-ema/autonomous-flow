@@ -48,6 +48,7 @@ from storage.experiment_repository import (
     SourceConfigurationEntry,
     SourceStockComponentInput,
 )
+from ui.qt.apparatus import ApparatusView
 from ui.qt.plot_data import display_points
 from ui.qt.protocol_view import ProtocolLegend, ProtocolView, icon
 from ui.qt.widgets import MethodEditor, Tasks, integer, number, table
@@ -1311,6 +1312,8 @@ class MainWindow(QMainWindow):
     def _live(self):
         layout = self.layouts[3]
         self.live_status = self.note(layout, "No measurement yet.")
+        self.apparatus = ApparatusView()
+        layout.addWidget(self.apparatus)
         self.queue_progress = QProgressBar()
         self.queue_progress.hide()
         layout.addWidget(self.queue_progress)
@@ -2092,6 +2095,7 @@ class MainWindow(QMainWindow):
     def show_snapshot(self, s):
         self.reconnect_button.hide()
         self.snapshot = s
+        self.apparatus.show_snapshot(s)
         self.protocol_live.show_steps(s.protocol_steps)
         e = s.experiment
         self.status.setText(

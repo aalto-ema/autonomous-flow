@@ -1,0 +1,188 @@
+"""Read-only plumbing diagram driven by engine snapshots."""
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
+from config.runze_setup import RUNZE_PLUMBING
+from ui.qt.protocol_view import icon
+
+
+class PlumbingDrawing(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(174)
+        self.setMaximumHeight(210)
+        self.setAccessibleName("Runze plumbing and EmStat electrodes")
+        self.paths = {}
+        self.nodes = {}
+        sources = list(RUNZE_PLUMBING.selector_ports)
+        for i, port in enumerate(sources):
+            left = i < 4
+            x, y = (115, 24 + i * 42) if left else (645, 24 + (i - 4) * 62)
+            self.nodes[port.key] = (x, y, f"{port.label} · {port.number}")
+            self.paths[port.key] = [
+                (x + 88 if left else x - 88, y),
+                (260 if left else 495, y),
+                (375, 100),
+            ]
+        self.nodes.update(
+            selector=(375, 100, "Selector"),
+            pump=(375, 27, "Syringe"),
+            emstat=(865, 148, "EmStat"),
+        )
+        self.paths["pump"] = [(375, 27), (375, 100)]
+        self.paths["emstat"] = [(645, 148), (865, 148)]
+        self.paths["outlet"] = [(430, 27), (500, 27), (500, 86), (557, 86)]
+        self.icons = {
+            k: icon(a)
+            for k, a in {
+                "selector": "select",
+                "pump": "aspirate",
+                "emstat": "measure",
+                "flow_cell": "load_cell",
+                "mixing": "prepare",
+                "waste": "drain",
+                "water": "chase_water",
+                "air": "chase_air",
+                "test_liquid_1": "prime",
+                "test_liquid_2": "prime",
+            }.items()
+        }
+        self.active = set()
+        self.moving = {}
+        self.phase = 0
+        self.clock = QTimer(self)
+        self.clock.setInterval(90)
+        self.clock.timeout.connect(self.advance)
+
+    def advance(self):
+        self.phase = (self.phase + 0.07) % 1
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        scale = min(self.width() / 950, self.height() / 190)
+        p.translate((self.width() - 950 * scale) / 2, (self.height() - 190 * scale) / 2)
+        p.scale(scale, scale)
+        p.fillRect(QRectF(1, 1, 948, 188), QColor("#eff5f5"))
+        for key, points in self.paths.items():
+            highlighted = key in self.active
+            p.setPen(
+                QPen(
+                    QColor("#00796d" if highlighted else "#9aaeb5"),
+                    3 if highlighted else 1.6,
+                )
+            )
+            for a, b in zip(points, points[1:]):
+                p.drawLine(QPointF(*a), QPointF(*b))
+            if key in self.moving:
+                t = self.phase if self.moving[key] else 1 - self.phase
+                t = min(t, 0.999) * (len(points) - 1)
+                i = int(t)
+                a, b = points[i : i + 2]
+                f = t - i
+                p.setBrush(QColor("#00796d"))
+                p.drawEllipse(
+                    QPointF(a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])), 4, 4
+                )
+        for key, (x, y, label) in self.nodes.items():
+            active = key in self.active
+            w = 172 if key not in {"selector", "pump", "emstat"} else 112
+            box = QRectF(x - w / 2, y - 17, w, 34)
+            p.setBrush(QColor("#d2f3e8" if active else "#ffffff"))
+            p.setPen(
+                QPen(QColor("#00796d" if active else "#a5b8bf"), 2 if active else 1)
+            )
+            p.drawRoundedRect(box, 8, 8)
+            self.icons[key].paint(p, int(box.left() + 6), int(y - 12), 24, 24)
+            p.setPen(QColor("#163942"))
+            p.drawText(box.adjusted(32, 0, -2, 0), Qt.AlignmentFlag.AlignVCenter, label)
+        p.end()
+
+
+class ApparatusView(QWidget):
+    def __init__(self):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.diagram = PlumbingDrawing()
+        self.caption = QLabel("Waiting for instrument status…")
+        self.caption.setTextFormat(Qt.TextFormat.PlainText)
+        self.caption.setWordWrap(True)
+        layout.addWidget(self.diagram)
+        layout.addWidget(self.caption)
+        self.setToolTip(
+            "Lines show configured plumbing. Moving dots follow a running command; liquid delivery is not sensed."
+        )
+
+    def show_snapshot(self, s):
+        running = [step for step in s.protocol_steps if step.status == "running"]
+        step = running[-1] if running else next(iter(s.protocol_steps[-1:]), None)
+        active = set()
+        moving = {}
+        state = s.experiment
+        caption = "Waiting for a protocol step"
+        if step:
+            caption = f"{step.title} · {step.status.capitalize()}   |   {step.liquid}   |   {step.route}"
+            dest = step.route.split("→")[-1].strip().lower()
+            if step.action == "select":
+                dest = step.detail.lower().removeprefix("select ")
+            port = next(
+                (
+                    p.key
+                    for p in RUNZE_PLUMBING.selector_ports
+                    if dest.startswith(p.label.lower())
+                ),
+                None,
+            )
+            if step.status == "running":
+                if step.action == "measure":
+                    active.update(("flow_cell", "emstat"))
+                elif step.action in {"wait", "pause", "stop", "failed", "complete"}:
+                    pass
+                elif step.action == "select":
+                    active.update(("selector", port))
+                elif "syringe outlet" in dest:
+                    active.update(("pump", "outlet", "waste"))
+                    if step.action == "drain":
+                        moving["outlet"] = True
+                else:
+                    active.update(("pump", "selector", port))
+                    if port and step.action in {
+                        "aspirate",
+                        "dispense",
+                        "drain",
+                        "transfer",
+                    }:
+                        inward = step.action == "aspirate"
+                        moving.update({port: inward, "pump": not inward})
+        if s.measurement.busy:
+            active.update(("flow_cell", "emstat"))
+            caption += f"   |   EmStat: {s.measurement.state}"
+        if state.workflow_kind:
+            caption += "   |   " + state.workflow_kind.replace("_", " ").capitalize()
+        if (
+            state.workflow_phase == "recovery_required"
+            or state.manual_play_state == "paused"
+        ):
+            caption = (
+                state.workflow_phase.replace("_", " ").capitalize() + " · " + caption
+                if state.workflow_phase == "recovery_required"
+                else "Queue paused · " + caption
+            )
+            moving.clear()
+        self.diagram.active = active
+        self.diagram.moving = moving
+        if moving and self.isVisible():
+            if not self.diagram.clock.isActive():
+                self.diagram.clock.start()
+        else:
+            self.diagram.clock.stop()
+        self.diagram.update()
+        self.caption.setText(caption)
+
+    def hideEvent(self, event):
+        self.diagram.clock.stop()
+        super().hideEvent(event)
