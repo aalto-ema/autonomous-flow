@@ -1353,6 +1353,7 @@ class ExperimentRepository:
         limit: int | None = None,
         offset: int = 0,
         include_protocol: bool = True,
+        search: str = "",
     ) -> tuple[SavedExperimentRun, ...]:
         """Return workspace experiment runs with ordered measurement records."""
 
@@ -1381,13 +1382,14 @@ class ExperimentRepository:
                 WHERE measurements.origin = 'experiment'
                   AND mixtures.id IN (
                       SELECT DISTINCT mixture_id FROM measurements WHERE origin = 'experiment'
+                      AND instr(lower(COALESCE(measurement_name, '') || ' ' || measurement_type || ' ' || status || ' ' || created_at), lower(?)) > 0
                       ORDER BY mixture_id DESC LIMIT ? OFFSET ?
                   )
                 ORDER BY mixtures.id DESC,
                          measurements.run_sequence_number,
                          measurements.id
                 """,
-                (include_protocol, -1 if limit is None else limit, offset),
+                (include_protocol, search, -1 if limit is None else limit, offset),
             ).fetchall()
 
         grouped: dict[int, list[sqlite3.Row]] = {}

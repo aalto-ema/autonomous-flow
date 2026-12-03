@@ -1174,30 +1174,32 @@ class MainWindow(QMainWindow):
         revision = self.draft_revision
         bounds = []
         ids = [e.source_stock_id for e in self.variable_stocks]
-        for e in self.variable_stocks:
-            low, ok = QInputDialog.getDouble(
-                self,
-                "Maximize mean scan maximum current",
-                f"{e.source_config_key}: minimum fraction",
-                0,
-                0,
-                1,
-                6,
-            )
-            if not ok:
-                return
-            high, ok = QInputDialog.getDouble(
-                self,
-                "Maximize mean scan maximum current",
-                f"{e.source_config_key}: maximum fraction",
-                1,
-                low,
-                1,
-                6,
-            )
-            if not ok:
-                return
-            bounds.append((low, high))
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Suggest next mixture")
+        layout = QVBoxLayout(dialog)
+        self.note(layout, "Objective: maximize mean scan maximum current. Only compatible completed measurements with the same method, stocks and protocol are used. Suggestions must pass delivery review.")
+        form = QFormLayout(); layout.addLayout(form)
+        fields = []
+        for entry in self.variable_stocks:
+            row = QHBoxLayout()
+            low = number(0, 0, 100, 2, " %")
+            high = number(100, 0, 100, 2, " %")
+            row.addWidget(QLabel("Min")); row.addWidget(low)
+            row.addWidget(QLabel("Max")); row.addWidget(high)
+            form.addRow(entry.source_config_key, row)
+            fields.append((low, high))
+        error = self.note(layout, "")
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        layout.addWidget(buttons); buttons.rejected.connect(dialog.reject)
+        def accept_bounds():
+            if any(low.value() > high.value() for low, high in fields):
+                error.setText("Each minimum must be no greater than its maximum.")
+            else:
+                dialog.accept()
+        buttons.accepted.connect(accept_bounds)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        bounds = [(low.value()/100, high.value()/100) for low, high in fields]
         fixed = {
             e.source_stock_id: e.locked_fraction
             for e in self.configuration.entries
@@ -1241,12 +1243,11 @@ class MainWindow(QMainWindow):
                 QMessageBox.question(
                     self,
                     "Review proposed recipe",
-                    f"{fractions}. Replace the draft queue with this single proposal and review its delivery plan?",
+                    f"{fractions}. Add this proposal to the draft queue for delivery review?",
                 )
                 != QMessageBox.StandardButton.Yes
             ):
                 return
-            self.queue.setRowCount(0)
             self.proposal_count += 1
             self.append_recipe(f"Proposed recipe {self.proposal_count}", values)
             self.build_plan()
@@ -1449,8 +1450,10 @@ class MainWindow(QMainWindow):
         axes.set_xlabel("Time (s)" if kind == "chronoamperometry" else "Potential (V)")
         axes.set_ylabel("Current (µA)")
         axes.grid(alpha=0.2)
+        if self.client.info["simulation"]:
+            axes.text(.99, .98, "SIMULATED DATA", transform=axes.transAxes, ha="right", va="top", fontsize=8, color="#986000")
         if series:
-            axes.legend()
+            axes.legend(fontsize=8, loc="upper left")
         canvas.draw_idle()
 
     def show_points(self, data):
@@ -1478,108 +1481,8 @@ class MainWindow(QMainWindow):
             )
 
     def _results(self):
-        layout = self.layouts[4]
-        self.note(
-            layout,
-            "Select a saved measurement to inspect its curve. Native instrument sessions and the database are retained in the data folder.",
-        )
-        row = QHBoxLayout()
-        layout.addLayout(row)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Filter by experiment, method, date, or status")
-        self.search_timer = QTimer(self)
-        self.search_timer.setSingleShot(True)
-        self.search_timer.setInterval(180)
-        self.search_timer.timeout.connect(self.filter_results)
-        self.search.textChanged.connect(lambda: self.search_timer.start())
-        row.addWidget(self.search)
-        row.addWidget(
-            self.button("Refresh results", self.refresh_results, control=True)
-        )
-        row.addWidget(
-            self.button("Plot selected curves", self.load_result, control=True)
-        )
-        row.addWidget(
-            self.button("Reuse measurement method", self.reuse_method, control=True)
-        )
-        row.addWidget(
-            self.button("Export loaded curve (CSV)…", self.export_curve, control=True)
-        )
-        pages = QHBoxLayout()
-        layout.addLayout(pages)
-        self.result_offset = 0
-        self.prev_page = self.button(
-            "Newer runs", lambda: self.change_result_page(-1), control=True
-        )
-        self.next_page = self.button(
-            "Older runs", lambda: self.change_result_page(1), control=True
-        )
-        pages.addWidget(self.prev_page)
-        pages.addWidget(self.next_page)
-        self.search.setPlaceholderText(
-            "Filter this page by experiment, method, date, or status"
-        )
-        self.result_table, self.result_model = table(
-            ["Mixture", "Measurement", "Name", "Method", "Status", "Created"]
-        )
-        self.results_filter = QSortFilterProxyModel(self)
-        self.results_filter.setSourceModel(self.result_model)
-        self.results_filter.setFilterKeyColumn(-1)
-        self.results_filter.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        self.result_table.setModel(self.results_filter)
-        layout.addWidget(self.result_table)
-        self.result_table.doubleClicked.connect(self.load_result)
-        self.result_table.selectionModel().selectionChanged.connect(
-            self.load_objectives
-        )
-        self.objective_table, self.objective_model = table(
-            ["Objective", "Value", "Unit", "Standard error", "Analysis version"]
-        )
-        layout.addWidget(self.objective_table)
-        layout.addWidget(
-            self.button(
-                "Reanalyze completed measurements",
-                lambda: self.call(
-                    "experiment",
-                    "analyze_completed_measurements",
-                    callback=lambda _: self.refresh_results(),
-                ),
-            )
-        )
-        layout.addWidget(
-            self.button(
-                "Browse standalone measurement sessions…",
-                self.browse_sessions,
-                control=True,
-            )
-        )
-        self.metric_rows = []
-        self.mark_peaks = QCheckBox("Label current minimum and maximum")
-        self.mark_peaks.toggled.connect(
-            lambda: (
-                self.show_comparison(self.loaded_curves)
-                if self._last_measurement
-                else None
-            )
-        )
-        layout.addWidget(self.mark_peaks)
-        self.saved_canvas = FigureCanvasQTAgg(Figure(figsize=(8, 4), tight_layout=True))
-        self.saved_axes = self.saved_canvas.figure.add_subplot(111)
-        layout.addWidget(NavigationToolbar2QT(self.saved_canvas, self))
-        layout.addWidget(self.saved_canvas)
-        actions = QHBoxLayout()
-        layout.addLayout(actions)
-        actions.addWidget(
-            self.button("Metric vs concentration…", self.metric_plot, control=True)
-        )
-        actions.addWidget(
-            self.button("Export analysis bundle…", self.export_bundle, control=True)
-        )
-        self.loaded_note = self.note(
-            layout, "Select saved measurements to compare their curves."
-        )
-        layout.addStretch()
-        self.refresh_results()
+        from ui.qt.results_page import build_results
+        build_results(self)
 
     def change_result_page(self, direction):
         if "results" not in self.pending:
@@ -1587,12 +1490,19 @@ class MainWindow(QMainWindow):
             self.refresh_results()
 
     def refresh_results(self):
+        query = self.search.text().strip()
+        offset = self.result_offset
+        def ready(runs):
+            if query != self.search.text().strip() or offset != self.result_offset:
+                self.refresh_results()
+                return
+            self.show_results(runs)
         self.run(
             "results",
             lambda: self.client.experiment.list_saved_experiment_runs(
-                limit=51, offset=self.result_offset, include_protocol=False
+                limit=51, offset=offset, include_protocol=False, search=query
             ),
-            self.show_results,
+            ready,
         )
 
     def show_results(self, runs):
@@ -1607,14 +1517,23 @@ class MainWindow(QMainWindow):
                     m.measurement_name or "",
                     m.measurement_type,
                     m.status,
-                    m.created_at,
+                    self.display_date(m.created_at),
                 ]
                 for run, m in self.result_records
             ]
         )
 
+    @staticmethod
+    def display_date(value):
+        from datetime import datetime
+        try:
+            return datetime.fromisoformat(value).astimezone().strftime("%d %b %Y %H:%M")
+        except ValueError:
+            return value
+
     def filter_results(self, *args):
-        self.results_filter.setFilterFixedString(self.search.text())
+        self.result_offset = 0
+        self.refresh_results()
 
     def result_for_index(self, index):
         source = self.results_filter.mapToSource(index)
@@ -1660,8 +1579,8 @@ class MainWindow(QMainWindow):
         self.metric_rows = []
         self.loaded_curves = measurements
         series = [
-            (f"{m.file_name} · {s.label}", s.x_values, s.currents_ua)
-            for m in measurements
+            (f"Curve {i + 1} · {s.label}", s.x_values, s.currents_ua)
+            for i, m in enumerate(measurements)
             for s in m.series
         ]
         self.draw_series(series, measurements[0].measurement_type, saved=True)
@@ -1674,7 +1593,7 @@ class MainWindow(QMainWindow):
                     }:
                         self.saved_axes.annotate(f"{y[i]:.3g} µA", (x[i], y[i]))
             self.saved_canvas.draw_idle()
-        self.loaded_note.setText(" · ".join(m.file_name for m in measurements))
+        self.loaded_note.setText("\n".join(f"Curve {i + 1}: {m.file_name}" for i, m in enumerate(measurements)))
 
     def metric_plot(self):
         records = [
@@ -1798,6 +1717,8 @@ class MainWindow(QMainWindow):
                                     for x, y in zip(series.x_values, series.currents_ua)
                                 )
                     out.writestr("data.csv", stream.getvalue())
+                    metadata["simulation"] = self.client.info["simulation"]
+                    metadata["volume_provenance"] = "Commanded values are not measured delivery"
                     out.writestr("metadata.json", json.dumps(metadata, indent=2))
                 os.replace(archive, destination)
             self.message.setText("Exported analysis bundle.")
@@ -1891,9 +1812,9 @@ class MainWindow(QMainWindow):
             try:
                 with open(path, "w", newline="") as stream:
                     writer = csv.writer(stream)
-                    writer.writerow(["series", "x", "current_uA"])
+                    writer.writerow(["series", "x", "current_uA", "simulation"])
                     for label, x, y in self.plot_series.values():
-                        writer.writerows((label, a, b) for a, b in zip(x, y))
+                        writer.writerows((label, a, b, self.client.info["simulation"]) for a, b in zip(x, y))
             except OSError as error:
                 self.message.setText(str(error))
 
@@ -1911,11 +1832,11 @@ class MainWindow(QMainWindow):
         try:
             with open(path, "w", newline="") as f:
                 writer = csv.writer(f)
-                writer.writerow(["series", "x", "current_uA"])
+                writer.writerow(["series", "x", "current_uA", "simulation"])
                 for m in self.loaded_curves:
                     for s in m.series:
                         writer.writerows(
-                            (f"{m.file_name} · {s.label}", x, y)
+                            (f"{m.file_name} · {s.label}", x, y, self.client.info["simulation"])
                             for x, y in zip(s.x_values, s.currents_ua)
                         )
             self.message.setText("Curve exported to " + path)

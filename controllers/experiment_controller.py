@@ -1720,9 +1720,10 @@ class ExperimentController:
         limit: int | None = None,
         offset: int = 0,
         include_protocol: bool = True,
+        search: str = "",
     ) -> tuple[SavedExperimentRun, ...]:
         return self.repository.list_saved_experiment_runs(
-            limit=limit, offset=offset, include_protocol=include_protocol
+            limit=limit, offset=offset, include_protocol=include_protocol, search=search
         )
 
     def saved_protocol_for_run(
