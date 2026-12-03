@@ -1,0 +1,110 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+from engine.process import EngineClient
+from engine.service import direct_command
+from ui.qt.plot_data import display_points
+from runze.bus import RunzeBus, RunzeCommunicationError
+
+
+class ReviewRegressions(unittest.TestCase):
+    def test_decimation_keeps_narrow_peaks_and_scan_order(self):
+        y = np.zeros(21001)
+        y[9999], y[10001] = 123, -157
+        x = np.arange(len(y))[::-1]
+        a, b = display_points(x, y)
+        self.assertTrue(np.all(np.diff(a) < 0))
+        self.assertEqual((b.max(), b.min()), (123, -157))
+        self.assertEqual((a[0], a[-1]), (x[0], x[-1]))
+
+    def test_stop_and_pause_bypass_journal(self):
+        for name in ("request_pause", "abort", "water_substance"):
+            self.assertTrue(direct_command(name))
+        self.assertFalse(direct_command("prepare_mixture"))
+
+    def test_inventory_rejects_first_underfunded_experiment(self):
+        from engine.service import ExperimentEngine
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        engine = Mock()
+        engine.repository.current_recipe_allowances.return_value = {3: 1.0}
+        plan = SimpleNamespace(
+            sources=[SimpleNamespace(source_config_key="stock B", source_stock_id=3)],
+            mixture_transfers=[
+                SimpleNamespace(source_config_key="stock B", nominal_volume_ml=0.4)
+            ],
+        )
+        with self.assertRaisesRegex(ValueError, "experiment 3"):
+            ExperimentEngine.check_recipe_allowances(engine, [plan] * 3)
+
+    def test_partial_endpoint_can_restart(self):
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "engine-endpoint.json").write_text("{")
+            client = EngineClient(root, simulate=True)
+            try:
+                self.assertTrue(client.engine.snapshot().simulation)
+            finally:
+                client.close()
+
+    def test_serial_short_reply_is_drained(self):
+        with patch("runze.bus.serial.Serial") as port, patch("runze.bus.time.sleep"):
+            port.return_value.read.return_value = b"abc"
+            bus = RunzeBus("simulation")
+            with self.assertRaises(RunzeCommunicationError):
+                bus.send_command(b"command")
+            self.assertEqual(port.return_value.reset_input_buffer.call_count, 2)
+            with self.assertRaisesRegex(RunzeCommunicationError, "reconnect"):
+                bus.send_command(b"motion")
+            self.assertEqual(port.return_value.write.call_count, 1)
+            with self.assertRaisesRegex(RunzeCommunicationError, "Stop transmitted"):
+                bus.send_command(bytes([0xCC, 1, 0x49, 0, 0, 0xDD, 0, 0]))
+            self.assertEqual(port.return_value.write.call_count, 2)
+
+    def test_version_one_upgrade_preserves_stocks_and_allowance(self):
+        import sqlite3
+        from storage.experiment_repository import ExperimentRepository, _SCHEMA
+
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "old.sqlite3"
+            with sqlite3.connect(path) as old:
+                old.executescript(_SCHEMA)
+                old.execute("PRAGMA user_version=1")
+            repo = ExperimentRepository(path)
+            repo.record_recipe_allowance(stock_id=None, volume_ml=4.5)
+            self.assertEqual(
+                ExperimentRepository(path).current_recipe_allowances(), {None: 4.5}
+            )
+
+    def test_failed_pump_stop_still_attempts_emstat(self):
+        from unittest.mock import Mock
+        import threading
+        from controllers.experiment_controller import ExperimentController
+
+        controller = Mock()
+        controller._state_lock = threading.Lock()
+        controller._state = "idle"
+        controller.runze_controller.emergency_stop_active.side_effect = RuntimeError(
+            "no response"
+        )
+        controller.emstat_controller.abort_measurement.return_value = True
+        with self.assertLogs(level="ERROR"):
+            result = ExperimentController.emergency_stop(controller)
+        self.assertIn("no response", result.errors[0])
+        self.assertTrue(result.emstat_abort_requested)
+        controller.runze_controller.emergency_stop_active.assert_called_once()
+
+    def test_proposal_respects_bounds_and_fixed_fraction(self):
+        from analysis.proposals import propose
+
+        bounds = [(0.01, 0.2), (0.05, 0.3)]
+        for observations in ([], [([0.1, 0.1], 1.0), ([0.05, 0.12], 2.0)]):
+            x = propose(bounds, 0.22, observations)
+            self.assertTrue(0.01 <= x[0] <= 0.2 and 0.05 <= x[1] <= 0.3)
+            self.assertLessEqual(sum(x), 0.220001)
+        with self.assertRaises(ValueError):
+            propose(bounds, 0.04, [])

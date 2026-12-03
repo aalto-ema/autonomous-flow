@@ -33,6 +33,7 @@ class RunzeBus:
         self._port = port
         self._trace = trace
         self._closed = False
+        self._reply_uncertain = False
         self._lock = threading.Lock()
 
         self._last_trace_exchange: TraceExchange | None = None
@@ -71,12 +72,38 @@ class RunzeBus:
             with self._lock:
                 self._ensure_open()
 
+                uncertain = self._reply_uncertain
+                if uncertain and command[2:3] != bytes([0x49]):
+                    raise RunzeCommunicationError(
+                        "Serial reply uncertain. Inspect device state and reconnect before another command."
+                    )
+                self._serial.reset_input_buffer()
+                self._reply_uncertain = True
                 self._serial.write(command)
                 self._serial.flush()
                 reply = self._serial.read(8)
+                if len(reply) != 8:
+                    self._serial.reset_input_buffer()
 
                 self._record_trace_exchange(command=command, reply=reply)
-
+                if uncertain:
+                    raise RunzeCommunicationError(
+                        "Stop transmitted on an unsynchronized bus; confirmation requires physical inspection"
+                    )
+                if not reply:
+                    raise RunzeCommunicationError("No reply received from Runze device")
+                try:
+                    parsed = parse_common_reply(reply)
+                except ValueError as error:
+                    raise RunzeCommunicationError(
+                        f"Invalid Runze reply: {reply.hex(' ')}"
+                    ) from error
+                if reply[1:2] != command[1:2]:
+                    raise RunzeCommunicationError(
+                        "Runze reply came from another device"
+                    )
+                self._reply_uncertain = False
+                return parsed
         except serial.SerialException as error:
             if self._trace:
                 self._flush_trace_repeats()
@@ -89,22 +116,6 @@ class RunzeBus:
 
             raise RunzeCommunicationError(
                 "Runze serial communication failed"
-            ) from error
-
-        if not reply:
-            raise RunzeCommunicationError("No reply received from Runze device")
-
-        if len(reply) != 8:
-            raise RunzeCommunicationError(
-                f"Expected 8-byte Runze reply, received {len(reply)} bytes.\n"
-                f"Reply: {reply.hex(' ')}"
-            )
-
-        try:
-            return parse_common_reply(reply)
-        except ValueError as error:
-            raise RunzeCommunicationError(
-                f"Invalid Runze reply: {reply.hex(' ')}"
             ) from error
 
     def close(self) -> None:

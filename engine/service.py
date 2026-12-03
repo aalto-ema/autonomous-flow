@@ -17,6 +17,69 @@ from storage.experiment_repository import ExperimentRepository, SourceConfigurat
 logger = logging.getLogger(__name__)
 
 
+READ_ONLY = frozenset(
+    [
+        "available_result_source_scopes",
+        "current_measurement_objectives",
+        "current_recipe_allowances",
+        "current_source_setup_id",
+        "current_source_setup_identity",
+        "data_since",
+        "events",
+        "events_since",
+        "list_completed_measurements_for_analysis",
+        "list_measurement_metrics",
+        "list_metric_observations",
+        "list_saved_experiment_runs",
+        "list_saved_measurements",
+        "list_source_stocks",
+        "list_substances",
+        "load_current_source_configuration",
+        "load_experiment_workspace_state",
+        "load_saved_experiment_measurement",
+        "load_run_protocol",
+        "load_saved_measurement",
+        "load_saved_measurement_session",
+        "mixture_substance_concentrations",
+        "objective_experiment_summaries",
+        "objective_observations",
+        "saved_protocol_for_run",
+        "settings_fingerprint",
+        "snapshot",
+        "source_fraction_for_concentration",
+        "source_line_state_editable",
+        "source_setup_identity",
+        "source_setup_members",
+        "source_stock",
+        "syringe_capacity_ml",
+        "syringe_estimated_move_duration_s_from_steps",
+        "syringe_estimated_move_duration_s_from_volume_ml",
+        "syringe_flow_rate_ml_per_min_from_rpm",
+        "syringe_ready",
+        "syringe_rpm_options_from_ml_per_min",
+        "syringe_state",
+        "water_substance",
+    ]
+)
+PRIORITY = frozenset(
+    [
+        "abort",
+        "abort_measurement",
+        "cancel_manual_play_pause",
+        "cancel_sequence_stop",
+        "emergency_stop",
+        "emergency_stop_active",
+        "request_manual_play_pause",
+        "request_pause",
+        "request_sequence_stop",
+    ]
+)
+
+
+def direct_command(name):
+    return name in READ_ONLY or name in PRIORITY
+
+
 @dataclass(frozen=True)
 class EngineSnapshot:
     simulation: bool
@@ -63,6 +126,7 @@ class ExperimentEngine:
         self._pause = threading.Event()
         self._abort = threading.Event()
         self._events = []
+        self._event_count = 0
         self._event_lock = threading.Lock()
         self.repository = ExperimentRepository(
             self.root / "data" / "autonomous_flow.sqlite3"
@@ -143,9 +207,15 @@ class ExperimentEngine:
 
     def publish(self, kind, message):
         with self._event_lock:
+            self._event_count += 1
             self._events.append((kind, str(message)))
             self._events = self._events[-500:]
         logger.info("%s: %s", kind, message)
+
+    def events_since(self, cursor=0):
+        with self._event_lock:
+            start = max(0, cursor - (self._event_count - len(self._events)))
+            return self._event_count, tuple(self._events[start:])
 
     def events(self):
         with self._event_lock:
@@ -191,38 +261,7 @@ class ExperimentEngine:
         attr = getattr(obj, name)
         if not callable(attr):
             return attr
-        read = name.startswith(
-            (
-                "list_",
-                "load_",
-                "current_",
-                "available_",
-                "objective_",
-                "source_stock",
-                "source_setup",
-                "water_substance",
-                "settings_fingerprint",
-                "syringe_",
-            )
-        ) or name in {
-            "snapshot",
-            "events",
-            "data_since",
-            "source_line_state_editable",
-            "source_fraction_for_concentration",
-        }
-        priority = name in {
-            "request_manual_play_pause",
-            "cancel_manual_play_pause",
-            "request_sequence_stop",
-            "cancel_sequence_stop",
-            "abort_measurement",
-            "emergency_stop",
-            "emergency_stop_active",
-            "request_pause",
-            "abort",
-        }
-        if read or priority:
+        if direct_command(name):
             return attr(*args, **(kwargs or {}))
         if not self._admission.acquire(blocking=False):
             raise RuntimeError("Another operation is running; pause or stop it first")
@@ -257,6 +296,8 @@ class ExperimentEngine:
                 "build_manual_experiment_plans",
             }:
                 if name in {"prepare_mixture", "run_experiment"}:
+                    if args or "plan" not in (kwargs or {}):
+                        raise TypeError("Pass plan as a keyword argument")
                     self.validate_transfer_plan((kwargs or {})["plan"])
             direct_visual = target == "runze" and name in {
                 "aspirate",
@@ -299,7 +340,9 @@ class ExperimentEngine:
             if name == "disconnect" and target in self._device_leases:
                 self._device_leases.pop(target).close()
             if name in {"build_experiment_plan", "build_manual_experiment_plans"}:
-                for plan in result if isinstance(result, tuple) else (result,):
+                plans = result if isinstance(result, tuple) else (result,)
+                self.check_recipe_allowances(plans)
+                for plan in plans:
                     self.validate_transfer_plan(plan)
             if name in {"replace_source_configuration", "create_source_stock"}:
                 self._refresh_protocol_sources()
@@ -314,13 +357,27 @@ class ExperimentEngine:
             self._admission.release()
 
     def validate_transfer_plan(self, plan):
-        for transfer in plan.mixture_transfers:
-            minimum_steps = transfer.syringe_steps // transfer.liquid_stroke_count
-            minimum_ml = minimum_steps * self.runze.syringe_capacity_ml / 6000
-            if minimum_ml + 1e-12 < self.minimum_stroke_ml:
-                raise ValueError(
-                    f"{transfer.source_config_key}: an individual stroke is {minimum_ml:g} mL, below the configured {self.minimum_stroke_ml:g} mL minimum. Use a more dilute stock or a larger recipe."
-                )
+        from fluidics.runze_fluidics import validate_minimum_strokes
+
+        validate_minimum_strokes(
+            plan.mixture_transfers,
+            self.runze.syringe_capacity_ml,
+            self.minimum_stroke_ml,
+        )
+
+    def check_recipe_allowances(self, plans):
+        remaining = self.repository.current_recipe_allowances()
+        for index, plan in enumerate(plans, 1):
+            ids = {s.source_config_key: s.source_stock_id for s in plan.sources}
+            for transfer in plan.mixture_transfers:
+                stock = ids[transfer.source_config_key]
+                if stock in remaining:
+                    remaining[stock] -= transfer.nominal_volume_ml
+                    if remaining[stock] < -1e-9:
+                        raise ValueError(
+                            f"{transfer.source_config_key}: recipe allowance is short by {-remaining[stock]:.3f} mL in experiment {index}. Check bottle and update its usable volume."
+                        )
+        return remaining
 
     def request_pause(self):
         self._pause.set()
@@ -332,10 +389,6 @@ class ExperimentEngine:
         self._abort.set()
         self._pause.set()
         result = self.experiment.emergency_stop()
-        if self.runze.busy and self.runze.active_target:
-            self.runze.emergency_stop_active()
-        if self.emstat.abort_available:
-            self.emstat.abort_measurement()
         self.publish(
             "abort",
             "Stop requested; verify instrument and liquid state before continuing",
@@ -353,6 +406,7 @@ class ExperimentEngine:
                 raise ValueError("Review a nonempty experiment queue first")
             for plan in plans:
                 self.validate_transfer_plan(plan)
+            self.check_recipe_allowances(plans)
             self.experiment.start_manual_play(plans=plans)
         while not self._abort.is_set():
             if self._pause.is_set():

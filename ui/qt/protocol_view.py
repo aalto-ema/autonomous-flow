@@ -86,11 +86,22 @@ class ProtocolView(QWidget):
     def show_steps(self, steps):
         if steps == self.previous:
             return
+        previous = self.previous or ()
         self.previous = steps
-        self.tree.clear()
+        keep = 0
+        if self.live:
+            # Completed rows normally stay identical as new actions arrive.
+            for old, new in zip(previous, steps):
+                if old != new:
+                    break
+                keep += 1
+            while self.tree.topLevelItemCount() > keep:
+                self.tree.takeTopLevelItem(self.tree.topLevelItemCount() - 1)
+        else:
+            self.tree.clear()
         groups = {}
         active = None
-        for s in steps:
+        for s in steps[keep:]:
             parent = self.tree
             if not self.live:
                 if s.stage not in groups:

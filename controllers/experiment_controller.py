@@ -1714,13 +1714,23 @@ class ExperimentController:
 
         return ObjectiveAnalysisBatchResult(tuple(analyzed), tuple(errors))
 
-    def list_saved_experiment_runs(self) -> tuple[SavedExperimentRun, ...]:
-        return self.repository.list_saved_experiment_runs()
+    def list_saved_experiment_runs(
+        self,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        include_protocol: bool = True,
+    ) -> tuple[SavedExperimentRun, ...]:
+        return self.repository.list_saved_experiment_runs(
+            limit=limit, offset=offset, include_protocol=include_protocol
+        )
 
     def saved_protocol_for_run(
         self, run: SavedExperimentRun
     ) -> SavedExperimentProtocol:
-        return _saved_protocol_from_snapshot(run.protocol_snapshot)
+        return _saved_protocol_from_snapshot(
+            run.protocol_snapshot or self.repository.load_run_protocol(run.mixture_id)
+        )
 
     def load_saved_experiment_measurement(
         self, *, run: SavedExperimentRun, measurement: SavedExperimentMeasurement
@@ -1741,10 +1751,9 @@ class ExperimentController:
 
     def emergency_stop(self) -> ExperimentStopResult:
         with self._state_lock:
-            if self._state not in _BUSY_STATES:
-                return ExperimentStopResult(False, False, ())
-            self._state = "stopping"
-            self._operation = "stopping experiment"
+            if self._state in _BUSY_STATES:
+                self._state = "stopping"
+                self._operation = "stopping experiment"
 
         runze_stop_requested = False
         emstat_abort_requested = False
@@ -1757,6 +1766,8 @@ class ExperimentController:
         ):
             try:
                 runze_stop_requested = self.runze_controller.emergency_stop_active()
+                if not runze_stop_requested:
+                    errors.append("Runze stop not acknowledged")
             except Exception as error:
                 logger.exception("Runze emergency stop failed")
                 errors.append(f"Runze emergency stop failed: {error}")
@@ -1764,6 +1775,8 @@ class ExperimentController:
         if self.emstat_controller.abort_available:
             try:
                 emstat_abort_requested = self.emstat_controller.abort_measurement()
+                if not emstat_abort_requested:
+                    errors.append("EmStat abort not acknowledged")
             except Exception as error:
                 logger.exception("EmStat abort failed")
                 errors.append(f"EmStat abort failed: {error}")
@@ -2315,6 +2328,16 @@ class ExperimentController:
                 if source.source_stock_id is not None
             )
         )
+        remaining = self.repository.current_recipe_allowances()
+        stock_ids = {s.source_config_key: s.source_stock_id for s in plan.sources}
+        for transfer in plan.mixture_transfers:
+            stock = stock_ids[transfer.source_config_key]
+            if stock in remaining:
+                remaining[stock] -= transfer.nominal_volume_ml
+                if remaining[stock] < -1e-9:
+                    raise ValueError(
+                        f"Insufficient recipe allowance for {transfer.source_config_key}"
+                    )
         mixture_id = self.repository.create_mixture(
             source_setup_id=source_setup_id,
             source_configuration_revision=plan.source_configuration_revision,

@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import sqlite3
+import threading
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -50,7 +51,7 @@ MEASUREMENT_TYPES = {
 }
 TERMINAL_STATUSES = {"completed", "failed", "aborted"}
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 FRACTION_SUM_TOLERANCE = 1e-9
 CONCENTRATION_MATCH_EPSILON_MOL_L = 1e-12
 WATER_SUBSTANCE_KEY = "water"
@@ -294,6 +295,7 @@ class ExperimentRepository:
     """
 
     def __init__(self, database_path: str | Path) -> None:
+        self._local = threading.local()
         self._database_path = Path(database_path)
         self._database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize_database()
@@ -1311,16 +1313,53 @@ class ExperimentRepository:
             for row in rows
         )
 
-    def list_saved_experiment_runs(self) -> tuple[SavedExperimentRun, ...]:
+    def record_recipe_allowance(self, *, stock_id: int | None, volume_ml: float):
+        """Operator-entered usable volume after reserving maintenance liquid."""
+        require_non_negative_finite_number(volume_ml, name="usable volume")
+        with self._connection() as c, c:
+            c.execute(
+                "INSERT OR REPLACE INTO recipe_stock_allowance SELECT ?, ?, COALESCE(MAX(id), 0) FROM mixtures",
+                (stock_id or 0, volume_ml),
+            )
+
+    def current_recipe_allowances(self):
+        with self._connection() as c:
+            rows = c.execute("""
+                SELECT a.stock_key, a.amount_ml - COALESCE(SUM(m.commanded_volume_ml),0)
+                FROM recipe_stock_allowance a
+                LEFT JOIN mixture_components m ON COALESCE(m.source_stock_id,0)=a.stock_key
+                    AND m.mixture_id > a.after_mixture_id
+                GROUP BY a.stock_key
+            """)
+            return {stock or None: float(amount) for stock, amount in rows}
+
+    def load_run_protocol(self, mixture_id):
+        with self._connection() as c:
+            row = c.execute(
+                "SELECT protocol_snapshot_json FROM mixtures WHERE id=?", (mixture_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Unknown mixture")
+            return _json_object(row[0], name="protocol snapshot")
+
+    def list_saved_experiment_runs(
+        self,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        include_protocol: bool = True,
+    ) -> tuple[SavedExperimentRun, ...]:
         """Return workspace experiment runs with ordered measurement records."""
 
+        if limit is not None and limit < 1 or offset < 0:
+            raise ValueError("Invalid run page")
         with self._connection() as connection:
             rows = connection.execute(
                 """
                 SELECT
                     mixtures.id AS mixture_id,
                     mixtures.artifact_directory,
-                    mixtures.protocol_snapshot_json,
+                    CASE WHEN ? THEN mixtures.protocol_snapshot_json ELSE '{}' END AS protocol_snapshot_json,
                     mixtures.context_json AS mixture_context_json,
                     mixtures.created_at AS mixture_created_at,
                     measurements.id AS measurement_id,
@@ -1335,10 +1374,15 @@ class ExperimentRepository:
                 FROM mixtures
                 JOIN measurements ON measurements.mixture_id = mixtures.id
                 WHERE measurements.origin = 'experiment'
+                  AND mixtures.id IN (
+                      SELECT DISTINCT mixture_id FROM measurements WHERE origin = 'experiment'
+                      ORDER BY mixture_id DESC LIMIT ? OFFSET ?
+                  )
                 ORDER BY mixtures.id DESC,
                          measurements.run_sequence_number,
                          measurements.id
-                """
+                """,
+                (include_protocol, -1 if limit is None else limit, offset),
             ).fetchall()
 
         grouped: dict[int, list[sqlite3.Row]] = {}
@@ -1674,27 +1718,37 @@ class ExperimentRepository:
             connection.execute("PRAGMA journal_mode = WAL")
             version = cast(int, connection.execute("PRAGMA user_version").fetchone()[0])
 
-            if version == 0:
-                connection.executescript(_SCHEMA)
-                return
-
-            if version != SCHEMA_VERSION:
+            if version > SCHEMA_VERSION:
                 raise RuntimeError(
-                    f"Database schema version {version} is not supported; "
-                    f"expected version {SCHEMA_VERSION}"
+                    f"Database schema version {version} is not supported"
+                )
+            for target in range(version + 1, SCHEMA_VERSION + 1):
+                # executescript starts its own transaction when given explicit BEGIN.
+                script = _MIGRATIONS[target]
+                connection.executescript(
+                    f"BEGIN IMMEDIATE;\n{script}\nPRAGMA user_version = {target};\nCOMMIT;"
                 )
 
     @contextmanager
     def _connection(self) -> Generator[sqlite3.Connection, None, None]:
-        connection = sqlite3.connect(self._database_path, timeout=5.0)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA busy_timeout = 5000")
-
+        # Reuse connections only on persistent read workers. Short-lived command
+        # threads and external callers retain deterministic close semantics.
+        reuse = threading.current_thread().name.startswith("engine-read")
+        connection = getattr(self._local, "connection", None) if reuse else None
+        if connection is None:
+            connection = sqlite3.connect(self._database_path, timeout=5.0)
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA busy_timeout = 5000")
+            if reuse:
+                self._local.connection = connection
         try:
             yield connection
         finally:
-            connection.close()
+            if not reuse:
+                connection.close()
+            elif connection.in_transaction:
+                connection.rollback()
 
 
 def _source_rows(
@@ -2504,7 +2558,6 @@ def _json_integer_tuple(value: object, *, name: str) -> tuple[int, ...]:
 
 
 _SCHEMA = """
-BEGIN;
 
 CREATE TABLE substances (
     id INTEGER PRIMARY KEY,
@@ -2779,6 +2832,17 @@ CREATE TABLE source_line_physical_states (
     reason TEXT NOT NULL
 );
 
-PRAGMA user_version = 1;
-COMMIT;
+
 """
+
+_MIGRATIONS = {
+    1: _SCHEMA,
+    2: """
+        CREATE TABLE recipe_stock_allowance (
+            stock_key INTEGER PRIMARY KEY,
+            amount_ml REAL NOT NULL CHECK(amount_ml >= 0),
+            after_mixture_id INTEGER NOT NULL
+        );
+        CREATE INDEX idx_measurements_origin_mixture ON measurements(origin, mixture_id);
+    """,
+}

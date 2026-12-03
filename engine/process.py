@@ -10,14 +10,15 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+from multiprocessing import AuthenticationError
 from multiprocessing.connection import Client, Listener
 from pathlib import Path
 from uuid import uuid4
 
-from engine.service import ExperimentEngine
+from engine.service import ExperimentEngine, PRIORITY, direct_command
 
 
 @dataclass(frozen=True)
@@ -130,14 +131,19 @@ def _serve(root, simulate, ready=None):
             "pid": os.getpid(),
             "simulation": simulate,
         }
-        fd = os.open(endpoint, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        temporary = endpoint.with_suffix("." + uuid4().hex)
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump(info, f)
+        os.replace(temporary, endpoint)
         if ready is not None:
             ready.send(("ready", info))
             ready.close()
         shutdown = threading.Event()
         lease = threading.Lock()
+        dispatch = threading.Lock()
+        active = set()
+        generation = 0
 
         def handle(connection):
             if not lease.acquire(blocking=False):
@@ -147,7 +153,7 @@ def _serve(root, simulate, ready=None):
                 connection.close()
                 return
             send_lock = threading.Lock()
-            jobs = []
+            reads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="engine-read")
 
             def send(identifier, response):
                 try:
@@ -158,7 +164,9 @@ def _serve(root, simulate, ready=None):
 
             connection.send(("ready", None))
 
-            def execute(identifier, kind, target, name, args, kwargs):
+            def execute(
+                identifier, kind, target, name, args, kwargs, token=None, epoch=None
+            ):
                 mutation = False
                 journal_started = False
                 try:
@@ -178,42 +186,41 @@ def _serve(root, simulate, ready=None):
                             else attribute,
                         )
                     else:
-                        mutation = not name.startswith(
-                            (
-                                "list_",
-                                "load_",
-                                "current_",
-                                "available_",
-                                "objective_",
-                                "syringe_",
-                                "source_stock",
-                                "source_setup",
-                            )
-                        ) and name not in {
-                            "snapshot",
-                            "events",
-                            "data_since",
-                            "source_line_state_editable",
-                            "source_fraction_for_concentration",
-                        }
+                        mutation = not direct_command(name)
                         if mutation:
                             old = journal.begin(
                                 identifier, (target, name, args, kwargs)
                             )
                             if old is not None:
+                                with dispatch:
+                                    active.discard(token)
                                 send(identifier, old)
                                 return
                             journal_started = True
+                        if mutation and epoch != generation:
+                            raise RuntimeError(
+                                "Command cancelled by a subsequent pause or stop"
+                            )
                         result = engine.invoke(target, name, args, kwargs)
                         response = ("result", result)
                         if target == "engine" and name == "close":
                             shutdown.set()
                 except BaseException as error:
                     response = ("error", f"{type(error).__name__}: {error}")
-                if journal_started:
-                    journal.finish(identifier, response)
+                try:
+                    if journal_started:
+                        journal.finish(identifier, response)
+                except Exception as error:
+                    response = (
+                        "error",
+                        f"Command outcome could not be recorded: {error}",
+                    )
+                finally:
+                    with dispatch:
+                        active.discard(token)
                 send(identifier, response)
 
+            nonlocal generation
             try:
                 while not shutdown.is_set():
                     if not connection.poll(0.2):
@@ -221,20 +228,46 @@ def _serve(root, simulate, ready=None):
                     message = connection.recv()
                     if message == "detach":
                         break
-                    job = threading.Thread(target=execute, args=message, daemon=True)
-                    jobs = [j for j in jobs if j.is_alive()]
-                    jobs.append(job)
-                    job.start()
+                    identifier, kind, target, name, args, kwargs = message
+                    if kind == "get" or direct_command(name) and name not in PRIORITY:
+                        reads.submit(execute, *message)
+                        continue
+                    token = None
+                    epoch = None
+                    with dispatch:
+                        reject = bool(active) and name not in PRIORITY
+                        if not reject:
+                            token = object()
+                            active.add(token)
+                            if name in PRIORITY:
+                                generation += 1
+                            epoch = generation
+                    if reject:
+                        send(
+                            identifier,
+                            (
+                                "error",
+                                "Another operation is running; inspect status before retrying",
+                            ),
+                        )
+                    else:
+                        threading.Thread(
+                            target=execute, args=(*message, token, epoch), daemon=True
+                        ).start()
             except (EOFError, OSError):
                 pass
             finally:
+                reads.shutdown(wait=False, cancel_futures=True)
                 engine.request_pause()
                 connection.close()
                 lease.release()
 
         # accept() is woken by the client after a successful shutdown request.
         while not shutdown.is_set():
-            connection = listener.accept()
+            try:
+                connection = listener.accept()
+            except AuthenticationError:
+                continue
             if shutdown.is_set():
                 connection.close()
                 break
@@ -276,9 +309,14 @@ class RemoteController:
             return getattr(self._client, aliases[name])
         result = self._client.request("get", self._target, name).result(timeout=5)
         if isinstance(result, CallableAttribute):
-            return lambda *args, **kwargs: self._client.request(
-                "call", self._target, name, args, kwargs
-            ).result(timeout=None)
+
+            def method(*args, **kwargs):
+                return self._client.request(
+                    "call", self._target, name, args, kwargs
+                ).result(timeout=5 if direct_command(name) else None)
+
+            setattr(self, name, method)
+            return method
         return result
 
 
@@ -317,7 +355,14 @@ class EngineClient:
                     authkey=bytes.fromhex(candidate["auth"]),
                 )
                 info = candidate
-            except (ConnectionError, OSError, EOFError):
+            except (
+                AuthenticationError,
+                ValueError,
+                KeyError,
+                TypeError,
+                OSError,
+                EOFError,
+            ):
                 pass
         if info is None:
             if not start:
@@ -356,7 +401,14 @@ class EngineClient:
                         )
                         info = candidate
                         break
-                    except (ConnectionError, OSError, EOFError, json.JSONDecodeError):
+                    except (
+                        AuthenticationError,
+                        ValueError,
+                        KeyError,
+                        TypeError,
+                        OSError,
+                        EOFError,
+                    ):
                         pass
                 time.sleep(0.02)
             if info is None:
@@ -378,6 +430,7 @@ class EngineClient:
         self._lock = threading.Lock()
         self._send_lock = threading.Lock()
         self._closed = False
+        self.disconnected = False
         for name in ("engine", "runze", "emstat", "experiment", "repository"):
             setattr(self, name, RemoteController(self, name))
         threading.Thread(
@@ -397,6 +450,7 @@ class EngineClient:
                         future.set_exception(RuntimeError(value))
         except (OSError, EOFError, AttributeError, ValueError, TypeError):
             with self._lock:
+                self.disconnected = True
                 for future in self._pending.values():
                     if not future.done():
                         future.set_exception(
@@ -410,13 +464,20 @@ class EngineClient:
         identifier = identifier or uuid4().hex
         future = Future()
         with self._lock:
-            if self._closed:
+            if self._closed or self.disconnected:
                 raise RuntimeError("Interface is disconnected")
             if identifier in self._pending:
                 raise RuntimeError("This command ID is already pending")
             self._pending[identifier] = future
-        with self._send_lock:
-            self.connection.send((identifier, kind, target, name, args, kwargs or {}))
+        try:
+            with self._send_lock:
+                self.connection.send(
+                    (identifier, kind, target, name, args, kwargs or {})
+                )
+        except (OSError, EOFError):
+            with self._lock:
+                self._pending.pop(identifier, None)
+            raise
         return future
 
     def detach(self):

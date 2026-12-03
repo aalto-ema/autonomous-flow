@@ -5,7 +5,7 @@ from typing import cast
 from matplotlib.backends.backend_qt import NavigationToolbar2QT
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QSettings, QSortFilterProxyModel, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -26,9 +26,11 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSplitter,
+    QSpinBox,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -45,6 +47,7 @@ from storage.experiment_repository import (
     SourceConfigurationEntry,
     SourceStockComponentInput,
 )
+from ui.qt.plot_data import display_points
 from ui.qt.protocol_view import ProtocolLegend, ProtocolView
 from ui.qt.widgets import MethodEditor, Tasks, integer, number, table
 
@@ -100,6 +103,7 @@ class MainWindow(QMainWindow):
         self.snapshot = None
         self.plans = ()
         self.draft_revision = getattr(self, "draft_revision", 0) + 1
+        self.stroke_context = None
         self.configuration = None
         self.stocks = ()
         self.substances = ()
@@ -110,9 +114,11 @@ class MainWindow(QMainWindow):
         self.plot_revision = None
         self.plot_indices = {}
         self.plot_series = {}
+        self.metric_label = ""
         self.result_records = []
         self.session_records = []
-        self._last_events = ()
+        self.event_cursor = 0
+        self._queue_timing = None
         self._last_measurement = None
         base = QWidget()
         self.setCentralWidget(base)
@@ -145,14 +151,25 @@ class MainWindow(QMainWindow):
         )
         bar.addWidget(self.pause)
         self.stop = self.button("Stop instruments", self.stop_instruments, control=True)
+        self.stop.setShortcut(QKeySequence("Ctrl+Shift+F12"))
         self.stop.setProperty("danger", True)
         self.stop.style().unpolish(self.stop)
         self.stop.style().polish(self.stop)
         self.stop.setToolTip(
-            "Request an immediate device stop. This may require manual recovery."
+            "Request an immediate device stop (Ctrl+Shift+F12). This may require manual recovery."
         )
         bar.addWidget(self.stop)
         outer.addWidget(top)
+        self.stop_notice = QLabel()
+        self.stop_notice.setWordWrap(True)
+        self.stop_notice.setStyleSheet("background:#8c2727;color:white;padding:8px")
+        self.stop_notice.hide()
+        outer.addWidget(self.stop_notice)
+        self.reconnect_button = self.button(
+            "Engine unavailable · Reconnect", self.reconnect, control=True
+        )
+        self.reconnect_button.hide()
+        outer.addWidget(self.reconnect_button)
         split = QSplitter()
         outer.addWidget(split, 1)
         self.navigation = QListWidget()
@@ -196,6 +213,13 @@ class MainWindow(QMainWindow):
         refresh.setShortcut(QKeySequence("Ctrl+R"))
         refresh.triggered.connect(self.poll)
         self.addAction(refresh)
+        theme = self.menuBar().addMenu("View")
+        dark = QAction("Dark appearance", self)
+        dark.setCheckable(True)
+        dark.setChecked(bool(self.settings.value("darkAppearance", False, type=bool)))
+        dark.toggled.connect(self.apply_theme)
+        theme.addAction(dark)
+        self.apply_theme(dark.isChecked())
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(300)
@@ -204,6 +228,46 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(geometry)
         self.reload_sources()
         self.poll()
+
+    def apply_theme(self, dark):
+        self.settings.setValue("darkAppearance", dark)
+        # Native labels with custom foregrounds also need the corresponding palette.
+        theme = STYLE
+        if dark:
+            for light, night in {
+                "#f4f6fa": "#17212b",
+                "#18283b": "#e6edf4",
+                "background: white": "background: #25313d",
+                "#213650": "#ebf2fa",
+                "#eaf1fc": "#374c62",
+                "#f3f6fb": "#202c38",
+                "#eaf0f8": "#283849",
+                "#284463": "#dceafa",
+                "#edf0f5": "#263441",
+                "#235fba": "#3767a5",
+            }.items():
+                theme = theme.replace(light, night)
+        self.setStyleSheet(theme)
+        for label in self.findChildren(QLabel):
+            original = label.property("dayStyle")
+            if original is None:
+                original = label.styleSheet()
+                label.setProperty("dayStyle", original)
+            if original:
+                style = original
+                if dark:
+                    style = (
+                        style.replace("#526579", "#b6cadd")
+                        .replace("#e8eff8", "#26394e")
+                        .replace("#e5efff", "#26394e")
+                        .replace("#9c6500", "#ffce70")
+                    )
+                label.setStyleSheet(style)
+        top = self.findChild(QWidget, "topBar")
+        if top:
+            top.setStyleSheet(
+                "QWidget#topBar {background:" + ("#25313d" if dark else "white") + ";}"
+            )
 
     def button(self, text, action, *, primary=False, control=False):
         b = QPushButton(text)
@@ -247,10 +311,15 @@ class MainWindow(QMainWindow):
     def _finished(self, key, value, error):
         self.pending.discard(key)
         callback = self.callbacks.pop(key, None)
-        if error:
-            self.message.setText(error)
-            if key not in {"snapshot", "live-points", "events"}:
-                QMessageBox.warning(self, "Action could not complete", error)
+        if error is not None:
+            if key in {"snapshot", "reconnect"}:
+                self.reconnect_button.show()
+            self.message.setText(error or "Engine response timed out.")
+            if key == "command-abort":
+                self.stop_notice.setText(
+                    "Stop unconfirmed: " + (error or "engine timed out")
+                )
+                self.stop_notice.show()
         else:
             if key.startswith("command-"):
                 self.message.setText("Action completed.")
@@ -259,7 +328,7 @@ class MainWindow(QMainWindow):
                     callback(value)
                 except Exception as error:
                     self.message.setText(str(error))
-                    QMessageBox.warning(self, "Check your inputs", str(error))
+
             elif key.startswith("command-"):
                 self.message.setText(
                     "Action completed. Check the current status before continuing."
@@ -405,6 +474,9 @@ class MainWindow(QMainWindow):
         row.addStretch()
         self.source_hint = self.note(box, "Save assignments before building a plan.")
         layout.addWidget(
+            self.button("Set bottle volume available for recipes…", self.set_allowance)
+        )
+        layout.addWidget(
             self.button("Next: plan experiments", lambda: self.go(2), control=True)
         )
         layout.addStretch()
@@ -542,6 +614,36 @@ class MainWindow(QMainWindow):
             {"entries": entries, "expected_revision": self.configuration.revision},
             lambda _: self.reload_sources(),
         )
+
+    def set_allowance(self):
+        if self.configuration is None or self.dirty:
+            self.message.setText("Save source assignments first.")
+            return
+        entries = [e for e in self.configuration.entries if e.enabled]
+        labels = [f"{e.source_config_key} · port {e.selector_port}" for e in entries]
+        label, ok = QInputDialog.getItem(
+            self, "Stock allowance", "Choose bottle", labels, 0, False
+        )
+        if ok:
+            amount, ok = QInputDialog.getDouble(
+                self,
+                "Usable volume for recipes",
+                "Enter mL available for mixture delivery after reserving liquid for priming, rinses, manual use and dead volume. Recheck after changing a bottle or interrupting a transfer.",
+                0,
+                0,
+                100000,
+                3,
+            )
+            if ok:
+                self.call(
+                    "repository",
+                    "record_recipe_allowance",
+                    {
+                        "stock_id": entries[labels.index(label)].source_stock_id,
+                        "volume_ml": amount,
+                    },
+                    lambda _: self.invalidate_plan(),
+                )
 
     def confirm_line(self, port):
         state, ok = QInputDialog.getItem(
@@ -727,6 +829,11 @@ class MainWindow(QMainWindow):
                 if w in (self.workflow, self.count, self.displacement)
                 else advanced_form
             ).addRow(label, w)
+            w.setAccessibleName(label)
+            w.setToolTip(
+                label
+                + (w.suffix() if isinstance(w, (QSpinBox, QDoubleSpinBox)) else "")
+            )
             (
                 w.currentIndexChanged if isinstance(w, QComboBox) else w.valueChanged
             ).connect(self.invalidate_plan)
@@ -748,10 +855,16 @@ class MainWindow(QMainWindow):
         row.addWidget(self.button("Add experiment", self.add_queue))
         row.addWidget(self.button("Remove selected", self.remove_queue))
         self.queue.itemChanged.connect(self.invalidate_plan)
+        self.queue.setAccessibleName("Experiment recipe queue")
         self.plan_button = self.button(
             "Review delivery plan", self.build_plan, primary=True
         )
         row.addWidget(self.plan_button)
+        row.addWidget(self.button("Suggest next recipe…", self.suggest_recipe))
+        row.addWidget(self.button("Save recipe…", self.save_recipe))
+        row.addWidget(self.button("Recall recipe…", self.recall_recipe))
+        self.proposal_count = 0
+        self.fraction_note = self.note(group, "")
         self.preview, self.preview_model = table(
             [
                 "Experiment",
@@ -842,8 +955,67 @@ class MainWindow(QMainWindow):
             self.plan_summary.setText(
                 "Inputs changed. Review the delivery plan again before starting."
             )
+        self.update_fraction_note()
         if hasattr(self, "start"):
             self.start.setEnabled(False)
+
+    def update_fraction_note(self):
+        if hasattr(self, "fraction_note") and self.configuration is not None:
+            fixed = sum(
+                e.locked_fraction or 0
+                for e in self.configuration.entries
+                if e.enabled and e.source_config_key != "water"
+            )
+            lines = []
+            for r in range(self.queue.rowCount()):
+                total = fixed + sum(
+                    w.value()
+                    for c in range(1, self.queue.columnCount())
+                    if isinstance(w := self.queue.cellWidget(r, c), QDoubleSpinBox)
+                )
+                lines.append(
+                    f"{r + 1}: stocks {total:.1%} · "
+                    + (
+                        f"water {max(0, 1 - total):.1%}"
+                        if total <= 1 + 1e-9
+                        else "fractions exceed 100%"
+                    )
+                )
+                context = getattr(self, "stroke_context", None)
+                if (
+                    context
+                    and self.protocol_parameters() == context[0]
+                    and total <= 1 + 1e-9
+                    and self.queue.columnCount() == 1 + len(self.variable_stocks)
+                ):
+                    from fluidics.runze_fluidics import (
+                        build_mixture_transfer_diagnostics,
+                        validate_minimum_strokes,
+                    )
+
+                    fractions = {
+                        e.source_config_key: e.locked_fraction
+                        for e in self.configuration.entries
+                        if e.enabled and e.locked_fraction is not None
+                    }
+                    for col, e in enumerate(self.variable_stocks, 1):
+                        widget = self.queue.cellWidget(r, col)
+                        if isinstance(widget, QDoubleSpinBox):
+                            fractions[e.source_config_key] = widget.value()
+                    fractions["water"] = max(0, 1 - total)
+                    try:
+                        transfers = build_mixture_transfer_diagnostics(
+                            plumbing=RUNZE_PLUMBING,
+                            syringe_volume_ml=context[2],
+                            source_fractions=fractions,
+                            total_volume_ml=context[1],
+                            water_distribution=self.water.currentData(),
+                            use_common_line_strokes=self.workflow.currentIndex() == 0,
+                        )
+                        validate_minimum_strokes(transfers, context[2], context[3])
+                    except (ValueError, RuntimeError) as error:
+                        lines.append(str(error))
+            self.fraction_note.setText("    ".join(lines))
 
     def update_queue_columns(self):
         if self.configuration is None:
@@ -885,15 +1057,157 @@ class MainWindow(QMainWindow):
             self.queue.removeRow(self.queue.currentRow())
             self.invalidate_plan()
 
-    def build_plan(self):
-        if self.dirty:
-            QMessageBox.information(
-                self,
-                "Save sources first",
-                "Save your source assignments on Instruments and sources.",
+    def recipe_sources(self):
+        if self.configuration is None:
+            return ()
+        return tuple(
+            (e.selector_port, e.source_stock_id, e.locked_fraction)
+            for e in self.configuration.entries
+            if e.enabled
+        )
+
+    def save_recipe(self):
+        import json
+
+        r = self.queue.currentRow()
+        if r < 0 or self.configuration is None:
+            self.message.setText("Select a recipe row first.")
+            return
+        name, ok = QInputDialog.getText(self, "Save recipe", "Recipe name")
+        if ok and name.strip():
+            recipes = json.loads(str(self.settings.value("recipes", "{}")))
+            recipes[name.strip()] = [
+                self.recipe_sources(),
+                [
+                    cast(QDoubleSpinBox, self.queue.cellWidget(r, c)).value()
+                    for c in range(1, self.queue.columnCount())
+                ],
+            ]
+            self.settings.setValue("recipes", json.dumps(recipes))
+
+    def recall_recipe(self):
+        import json
+
+        recipes = json.loads(str(self.settings.value("recipes", "{}")))
+        if not recipes or self.configuration is None:
+            self.message.setText("Save a named recipe first.")
+            return
+        name, ok = QInputDialog.getItem(
+            self, "Recall recipe", "Recipe", sorted(recipes), 0, False
+        )
+        if ok:
+            sources, values = recipes[name]
+            if tuple(map(tuple, sources)) != self.recipe_sources():
+                self.message.setText("This recipe uses different source assignments.")
+                return
+            self.append_recipe(name, values)
+
+    def append_recipe(self, name, values):
+        self.add_queue()
+        r = self.queue.rowCount() - 1
+        cast(QTableWidgetItem, self.queue.item(r, 0)).setText(name)
+        for c, value in enumerate(values, 1):
+            cast(QDoubleSpinBox, self.queue.cellWidget(r, c)).setValue(float(value))
+        self.queue.selectRow(r)
+
+    def suggest_recipe(self):
+        if not self.plans or not self.variable_stocks or self.configuration is None:
+            self.message.setText(
+                "Review a plan with variable stocks before requesting a suggestion."
             )
             return
-        kwargs = dict(
+        if self.proposal_count >= 20:
+            self.message.setText("This session has reached its limit of 20 proposals.")
+            return
+        from dataclasses import asdict
+        from analysis.proposals import propose
+        from storage.experiment_repository import ExperimentRepository
+
+        plan = self.plans[0]
+        revision = self.draft_revision
+        bounds = []
+        ids = [e.source_stock_id for e in self.variable_stocks]
+        for e in self.variable_stocks:
+            low, ok = QInputDialog.getDouble(
+                self,
+                "Maximize mean scan maximum current",
+                f"{e.source_config_key}: minimum fraction",
+                0,
+                0,
+                1,
+                6,
+            )
+            if not ok:
+                return
+            high, ok = QInputDialog.getDouble(
+                self,
+                "Maximize mean scan maximum current",
+                f"{e.source_config_key}: maximum fraction",
+                1,
+                low,
+                1,
+                6,
+            )
+            if not ok:
+                return
+            bounds.append((low, high))
+        fixed = {
+            e.source_stock_id: e.locked_fraction
+            for e in self.configuration.entries
+            if e.enabled
+            and e.locked_fraction is not None
+            and e.source_config_key != "water"
+        }
+
+        def calculate():
+            rows = self.client.experiment.objective_experiment_summaries(
+                measurement_type=plan.measurement_type,
+                source_scope="current_stocks",
+                settings_fingerprint=ExperimentRepository.settings_fingerprint(
+                    asdict(plan.measurement_settings)
+                ),
+                protocol_key="stopped_flow_stationary"
+                if plan.workflow_kind == "stopped_flow"
+                else "liquid_filled_flow_cell",
+            )
+            observations = []
+            for row in rows:
+                fractions = {f.source_stock_id: f.fraction for f in row.fractions}
+                if all(abs(fractions.get(k, 0) - v) < 1e-6 for k, v in fixed.items()):
+                    observations.append(([fractions.get(k, 0) for k in ids], row.value))
+            return propose(
+                bounds,
+                1 - sum(fixed.values()),
+                observations[-250:],
+                seed=self.proposal_count,
+            )
+
+        def ready(values):
+            if revision != self.draft_revision:
+                self.message.setText("Recipe changed. Request a fresh suggestion.")
+                return
+            fractions = ", ".join(
+                f"{e.source_config_key} {v:.2%}"
+                for e, v in zip(self.variable_stocks, values)
+            )
+            if (
+                QMessageBox.question(
+                    self,
+                    "Review proposed recipe",
+                    f"{fractions}. Replace the draft queue with this single proposal and review its delivery plan?",
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                return
+            self.queue.setRowCount(0)
+            self.proposal_count += 1
+            self.append_recipe(f"Proposed recipe {self.proposal_count}", values)
+            self.build_plan()
+
+        self.run("proposal", calculate, ready)
+
+    def protocol_parameters(self):
+        return dict(
             measurement_settings=self.method.settings(),
             handling_rpm=self.handling.value(),
             inlet_aspiration_rpm=self.inlet_rpm.value(),
@@ -916,6 +1230,16 @@ class MainWindow(QMainWindow):
                 self.line_rinse.value(),
             ),
         )
+
+    def build_plan(self):
+        if self.dirty:
+            QMessageBox.information(
+                self,
+                "Save sources first",
+                "Save your source assignments on Instruments and sources.",
+            )
+            return
+        kwargs = self.protocol_parameters()
         requests = tuple(
             ManualExperimentPlanRequest(
                 {
@@ -931,23 +1255,38 @@ class MainWindow(QMainWindow):
 
         revision = self.draft_revision
 
-        def plan():
+        def estimate():
             protocol = self.client.experiment.estimate_experiment_protocol(**kwargs)
-            return self.client.experiment.build_manual_experiment_plans(
-                requests=requests, protocol=protocol
+            return (
+                protocol,
+                self.client.runze.syringe_capacity_ml,
+                self.client.engine.minimum_stroke_ml,
             )
 
-        self.run(
-            "command-plan",
-            plan,
-            lambda plans: (
-                self.show_plan(plans)
-                if revision == self.draft_revision
-                else self.message.setText(
-                    "Inputs changed during planning. Review them again."
-                )
-            ),
-        )
+        def estimated(result):
+            if revision != self.draft_revision:
+                return
+            protocol, capacity, minimum = result
+            self.stroke_context = (
+                kwargs,
+                protocol.total_mixture_volume_ml,
+                capacity,
+                minimum,
+            )
+            self.update_fraction_note()
+            self.run(
+                "command-plan",
+                lambda: self.client.experiment.build_manual_experiment_plans(
+                    requests=requests, protocol=protocol
+                ),
+                lambda plans: (
+                    self.show_plan(plans)
+                    if revision == self.draft_revision
+                    else self.message.setText("Inputs changed. Review again.")
+                ),
+            )
+
+        self.run("estimate-plan", estimate, estimated)
 
     def show_plan(self, plans):
         self.plans = plans
@@ -992,6 +1331,9 @@ class MainWindow(QMainWindow):
     def _live(self):
         layout = self.layouts[3]
         self.live_status = self.note(layout, "No measurement yet.")
+        self.queue_progress = QProgressBar()
+        self.queue_progress.hide()
+        layout.addWidget(self.queue_progress)
         self.protocol_live = ProtocolView(live=True)
         layout.addWidget(self.protocol_live)
         self.figure = Figure(figsize=(8, 4), tight_layout=True)
@@ -999,30 +1341,55 @@ class MainWindow(QMainWindow):
         self.axes = self.figure.add_subplot(111)
         layout.addWidget(NavigationToolbar2QT(self.canvas, self))
         layout.addWidget(self.canvas, 1)
+        layout.addWidget(
+            self.button("Export live curve as CSV…", self.export_live, control=True)
+        )
+        self.event_filter = QComboBox()
+        self.event_filter.setAccessibleName("Event severity")
+        self.event_filter.addItems(["All events", "Failures and stops"])
+        self.event_filter.currentIndexChanged.connect(self.filter_events)
+        self.event_history = []
+        layout.addWidget(self.event_filter)
         self.event_log = QPlainTextEdit()
+        self.event_log.document().setMaximumBlockCount(500)
         self.event_log.setReadOnly(True)
         self.event_log.setMaximumHeight(180)
         layout.addWidget(self.event_log)
 
-    def draw_series(self, series, kind="chronoamperometry"):
-        self.axes.clear()
-        for label, x, y in series:
-            stride = max(1, len(x) // 10000)
-            self.axes.plot(x[::stride], y[::stride], label=label)
-        self.axes.set_xlabel(
-            "Time (s)" if kind == "chronoamperometry" else "Potential (V)"
+    def draw_series(
+        self, series, kind="chronoamperometry", *, update=False, saved=False
+    ):
+        axes, canvas = (
+            (self.saved_axes, self.saved_canvas) if saved else (self.axes, self.canvas)
         )
-        self.axes.set_ylabel("Current (µA)")
-        self.axes.grid(alpha=0.2)
+        labels = [label for label, _, _ in series]
+        reuse = update and labels == [line.get_label() for line in axes.lines]
+        if not reuse:
+            axes.clear()
+        for index, (label, x, y) in enumerate(series):
+            x, y = display_points(x, y)
+            if reuse:
+                axes.lines[index].set_data(x, y)
+            else:
+                axes.plot(x, y, label=label)
+        if reuse:
+            axes.relim()
+            axes.autoscale_view()
+            canvas.draw_idle()
+            return
+        axes.set_xlabel("Time (s)" if kind == "chronoamperometry" else "Potential (V)")
+        axes.set_ylabel("Current (µA)")
+        axes.grid(alpha=0.2)
         if series:
-            self.axes.legend()
-        self.canvas.draw_idle()
+            axes.legend()
+        canvas.draw_idle()
 
     def show_points(self, data):
-        if (
+        reset = (
             data.measurement_id != self.plot_id
             or data.data_revision != self.plot_revision
-        ):
+        )
+        if reset:
             self.plot_series = {}
             self.plot_indices = {}
         self.plot_id = data.measurement_id
@@ -1032,12 +1399,13 @@ class MainWindow(QMainWindow):
             x.extend(s.x_values)
             y.extend(s.currents_ua)
             self.plot_indices[s.series_id] = s.next_index
-        if data.series:
+        if reset or any(len(s.x_values) for s in data.series):
             self.draw_series(
                 list(self.plot_series.values()),
                 self.snapshot.measurement.measurement_type
                 if self.snapshot
                 else "chronoamperometry",
+                update=not reset,
             )
 
     def _results(self):
@@ -1050,13 +1418,17 @@ class MainWindow(QMainWindow):
         layout.addLayout(row)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter by experiment, method, date, or status")
-        self.search.textChanged.connect(self.filter_results)
+        self.search_timer = QTimer(self)
+        self.search_timer.setSingleShot(True)
+        self.search_timer.setInterval(180)
+        self.search_timer.timeout.connect(self.filter_results)
+        self.search.textChanged.connect(lambda: self.search_timer.start())
         row.addWidget(self.search)
         row.addWidget(
             self.button("Refresh results", self.refresh_results, control=True)
         )
         row.addWidget(
-            self.button("Load selected curve", self.load_result, control=True)
+            self.button("Plot selected curves", self.load_result, control=True)
         )
         row.addWidget(
             self.button("Reuse measurement method", self.reuse_method, control=True)
@@ -1064,9 +1436,28 @@ class MainWindow(QMainWindow):
         row.addWidget(
             self.button("Export loaded curve (CSV)…", self.export_curve, control=True)
         )
+        pages = QHBoxLayout()
+        layout.addLayout(pages)
+        self.result_offset = 0
+        self.prev_page = self.button(
+            "Newer runs", lambda: self.change_result_page(-1), control=True
+        )
+        self.next_page = self.button(
+            "Older runs", lambda: self.change_result_page(1), control=True
+        )
+        pages.addWidget(self.prev_page)
+        pages.addWidget(self.next_page)
+        self.search.setPlaceholderText(
+            "Filter this page by experiment, method, date, or status"
+        )
         self.result_table, self.result_model = table(
             ["Mixture", "Measurement", "Name", "Method", "Status", "Created"]
         )
+        self.results_filter = QSortFilterProxyModel(self)
+        self.results_filter.setSourceModel(self.result_model)
+        self.results_filter.setFilterKeyColumn(-1)
+        self.results_filter.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.result_table.setModel(self.results_filter)
         layout.addWidget(self.result_table)
         self.result_table.doubleClicked.connect(self.load_result)
         self.result_table.selectionModel().selectionChanged.connect(
@@ -1093,47 +1484,77 @@ class MainWindow(QMainWindow):
                 control=True,
             )
         )
+        self.metric_rows = []
+        self.mark_peaks = QCheckBox("Label current minimum and maximum")
+        self.mark_peaks.toggled.connect(
+            lambda: (
+                self.show_comparison(self.loaded_curves)
+                if self._last_measurement
+                else None
+            )
+        )
+        layout.addWidget(self.mark_peaks)
+        self.saved_canvas = FigureCanvasQTAgg(Figure(figsize=(8, 4), tight_layout=True))
+        self.saved_axes = self.saved_canvas.figure.add_subplot(111)
+        layout.addWidget(NavigationToolbar2QT(self.saved_canvas, self))
+        layout.addWidget(self.saved_canvas)
+        actions = QHBoxLayout()
+        layout.addLayout(actions)
+        actions.addWidget(
+            self.button("Metric vs concentration…", self.metric_plot, control=True)
+        )
+        actions.addWidget(
+            self.button("Export analysis bundle…", self.export_bundle, control=True)
+        )
         self.loaded_note = self.note(
-            layout, "Loaded curves appear on Live measurement."
+            layout, "Select saved measurements to compare their curves."
         )
         layout.addStretch()
         self.refresh_results()
 
+    def change_result_page(self, direction):
+        if "results" not in self.pending:
+            self.result_offset = max(0, self.result_offset + direction * 50)
+            self.refresh_results()
+
     def refresh_results(self):
         self.run(
             "results",
-            lambda: self.client.experiment.list_saved_experiment_runs(),
+            lambda: self.client.experiment.list_saved_experiment_runs(
+                limit=51, offset=self.result_offset, include_protocol=False
+            ),
             self.show_results,
         )
 
     def show_results(self, runs):
-        self.result_records = [(run, m) for run in runs for m in run.measurements]
-        self.filter_results()
+        self.next_page.setEnabled(len(runs) > 50)
+        self.prev_page.setEnabled(self.result_offset > 0)
+        self.result_records = [(run, m) for run in runs[:50] for m in run.measurements]
+        self.result_model.replace(
+            [
+                [
+                    run.mixture_id,
+                    m.measurement_id,
+                    m.measurement_name or "",
+                    m.measurement_type,
+                    m.status,
+                    m.created_at,
+                ]
+                for run, m in self.result_records
+            ]
+        )
 
     def filter_results(self, *args):
-        query = self.search.text().lower()
-        self.filtered_records = []
-        rows = []
-        for run, m in self.result_records:
-            row = [
-                run.mixture_id,
-                m.measurement_id,
-                m.measurement_name or "",
-                m.measurement_type,
-                m.status,
-                m.created_at,
-            ]
-            if query in " ".join(map(str, row)).lower():
-                rows.append(row)
-                self.filtered_records.append((run, m))
-        self.result_model.replace(rows)
-        self.result_table.resizeColumnsToContents()
+        self.results_filter.setFilterFixedString(self.search.text())
+
+    def result_for_index(self, index):
+        source = self.results_filter.mapToSource(index)
+        if not source.isValid():
+            raise ValueError("Select a saved measurement first.")
+        return self.result_records[source.row()]
 
     def selected_result(self):
-        row = self.result_table.currentIndex().row()
-        if row < 0:
-            raise ValueError("Select a saved measurement first.")
-        return self.filtered_records[row]
+        return self.result_for_index(self.result_table.currentIndex())
 
     def load_result(self, *args):
         try:
@@ -1141,27 +1562,178 @@ class MainWindow(QMainWindow):
         except ValueError as error:
             self.message.setText(str(error))
             return
+        records = [
+            self.result_for_index(index)
+            for index in self.result_table.selectionModel().selectedRows()
+        ] or [(run, m)]
+        if (
+            len({item.measurement_type == "chronoamperometry" for _, item in records})
+            > 1
+        ):
+            self.message.setText("Choose curves with the same x-axis units.")
+            return
         self.run(
             "load-result",
-            lambda: self.client.experiment.load_saved_experiment_measurement(
-                run=run, measurement=m
-            ),
-            self.show_loaded,
+            lambda: [
+                self.client.experiment.load_saved_experiment_measurement(
+                    run=r, measurement=item
+                )
+                for r, item in records
+            ],
+            self.show_comparison,
         )
 
     def show_loaded(self, measurement):
-        self._last_measurement = measurement
-        self.draw_series(
-            [
-                (s.label, list(s.x_values), list(s.currents_ua))
-                for s in measurement.series
-            ],
-            measurement.measurement_type,
+        self.show_comparison([measurement])
+
+    def show_comparison(self, measurements):
+        self._last_measurement = measurements[0]
+        self.metric_rows = []
+        self.loaded_curves = measurements
+        series = [
+            (f"{m.file_name} · {s.label}", s.x_values, s.currents_ua)
+            for m in measurements
+            for s in m.series
+        ]
+        self.draw_series(series, measurements[0].measurement_type, saved=True)
+        if self.mark_peaks.isChecked():
+            for _, x, y in series:
+                if len(y):
+                    for i in {
+                        max(range(len(y)), key=y.__getitem__),
+                        min(range(len(y)), key=y.__getitem__),
+                    }:
+                        self.saved_axes.annotate(f"{y[i]:.3g} µA", (x[i], y[i]))
+            self.saved_canvas.draw_idle()
+        self.loaded_note.setText(" · ".join(m.file_name for m in measurements))
+
+    def metric_plot(self):
+        records = [
+            self.result_for_index(i)
+            for i in self.result_table.selectionModel().selectedRows()
+        ]
+        if not records:
+            self.message.setText("Select the measurement rows to compare.")
+            return
+
+        def fetch():
+            rows = []
+            for run, m in records:
+                metrics = self.client.experiment.current_measurement_objectives(
+                    measurement_id=m.measurement_id
+                )
+                concentrations = (
+                    self.client.repository.mixture_substance_concentrations(
+                        run.mixture_id
+                    )
+                )
+                for c in concentrations:
+                    for metric in metrics:
+                        rows.append(
+                            (
+                                c.substance_label,
+                                metric.metric_name,
+                                metric.unit,
+                                metric.analysis_version,
+                                c.concentration_mol_l,
+                                metric.value,
+                                m.measurement_id,
+                            )
+                        )
+            return rows
+
+        def draw(rows):
+            groups = {}
+            for substance, metric, unit, version, x, y, identifier in rows:
+                groups.setdefault(
+                    f"{metric} ({unit}, v{version}) vs {substance}", []
+                ).append((x, y, identifier))
+            if not groups:
+                self.message.setText(
+                    "No paired concentrations and objectives for these rows."
+                )
+                return
+            key, ok = QInputDialog.getItem(
+                self,
+                "Metric vs concentration",
+                "Choose metric and substance",
+                sorted(groups),
+                0,
+                False,
+            )
+            if ok:
+                self.saved_axes.clear()
+                self.metric_rows = groups[key]
+                self.metric_label = key
+                x, y, _ = zip(*self.metric_rows)
+                self.saved_axes.scatter(x, y)
+                self.saved_axes.set_xlabel("Concentration (mol/L)")
+                self.saved_axes.set_ylabel(key.split(" vs ")[0])
+                self.saved_axes.set_title(key)
+                self.saved_canvas.draw_idle()
+                self.loaded_note.setText(f"{len(x)} selected measurement(s)")
+
+        self.run("metric-plot", fetch, draw)
+
+    def export_bundle(self):
+        import csv
+        import io
+        import json
+        import zipfile
+        from pathlib import Path
+        import tempfile
+        import os
+
+        if not getattr(self, "metric_rows", None) and not self._last_measurement:
+            self.message.setText("Load curves or plot a concentration series first.")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export analysis bundle", "analysis.zip", "ZIP (*.zip)"
         )
-        self.loaded_note.setText(
-            f"Loaded {measurement.file_name}: {measurement.point_count} points."
-        )
-        self.go(3)
+        if not path:
+            return
+        destination = Path(path)
+        try:
+            with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+                archive = Path(temp) / "bundle.zip"
+                with zipfile.ZipFile(
+                    archive, "w", compression=zipfile.ZIP_DEFLATED
+                ) as out:
+                    image = io.BytesIO()
+                    self.saved_canvas.figure.savefig(image, format="png", dpi=150)
+                    out.writestr("figure.png", image.getvalue())
+                    stream = io.StringIO(newline="")
+                    writer = csv.writer(stream)
+                    if getattr(self, "metric_rows", None):
+                        writer.writerow(
+                            ["concentration_mol_l", self.metric_label, "measurement_id"]
+                        )
+                        writer.writerows(self.metric_rows)
+                        metadata = {"analysis": self.metric_label}
+                    else:
+                        writer.writerow(["session", "series", "x", "current_uA"])
+                        metadata = {
+                            "sessions": [
+                                {
+                                    "file": m.file_name,
+                                    "method": m.measurement_type,
+                                    "points": m.point_count,
+                                }
+                                for m in self.loaded_curves
+                            ]
+                        }
+                        for m in self.loaded_curves:
+                            for series in m.series:
+                                writer.writerows(
+                                    (m.file_name, series.label, x, y)
+                                    for x, y in zip(series.x_values, series.currents_ua)
+                                )
+                    out.writestr("data.csv", stream.getvalue())
+                    out.writestr("metadata.json", json.dumps(metadata, indent=2))
+                os.replace(archive, destination)
+            self.message.setText("Exported analysis bundle.")
+        except OSError as error:
+            self.message.setText(str(error))
 
     def reuse_method(self):
         try:
@@ -1237,6 +1809,25 @@ class MainWindow(QMainWindow):
             "sessions", lambda: self.client.emstat.list_saved_measurements(), choose
         )
 
+    def export_live(self):
+        if not any(len(x) for _, x, _ in self.plot_series.values()):
+            self.message.setText("No live points to export.")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export displayed live data", "live.csv", "CSV (*.csv)"
+        )
+        if path:
+            import csv
+
+            try:
+                with open(path, "w", newline="") as stream:
+                    writer = csv.writer(stream)
+                    writer.writerow(["series", "x", "current_uA"])
+                    for label, x, y in self.plot_series.values():
+                        writer.writerows((label, a, b) for a, b in zip(x, y))
+            except OSError as error:
+                self.message.setText(str(error))
+
     def export_curve(self):
         if self._last_measurement is None:
             self.message.setText("Load a saved curve before exporting.")
@@ -1252,10 +1843,12 @@ class MainWindow(QMainWindow):
             with open(path, "w", newline="") as f:
                 writer = csv.writer(f)
                 writer.writerow(["series", "x", "current_uA"])
-                for s in self._last_measurement.series:
-                    writer.writerows(
-                        (s.label, x, y) for x, y in zip(s.x_values, s.currents_ua)
-                    )
+                for m in self.loaded_curves:
+                    for s in m.series:
+                        writer.writerows(
+                            (f"{m.file_name} · {s.label}", x, y)
+                            for x, y in zip(s.x_values, s.currents_ua)
+                        )
             self.message.setText("Curve exported to " + path)
         except OSError as error:
             QMessageBox.warning(self, "Export failed", str(error))
@@ -1464,7 +2057,7 @@ class MainWindow(QMainWindow):
             ),
             (
                 "Optimization",
-                "The queue supports manual experiment recipes and stored objectives. Autonomous Bayesian proposal selection is not implemented by this migration.",
+                "Review a recipe with variable stocks, then choose Suggest next recipe. The Gaussian-process model uses compatible saved objectives to propose one bounded recipe for review. Each proposal requires a new plan review before execution.",
             ),
         ]:
             self.note(self.group(title, layout), text)
@@ -1476,12 +2069,40 @@ class MainWindow(QMainWindow):
         self.note(layout, "Data folder: " + str(self.client.root))
         layout.addStretch()
 
+    def reconnect(self):
+        from engine.process import EngineClient
+
+        client = self.client
+
+        def connect():
+            client.detach()
+            return EngineClient(client.root, simulate=client.info["simulation"])
+
+        def connected(client):
+            self.client = client
+            self.plans = ()
+            self.event_cursor = 0
+            self.event_history.clear()
+            self.event_log.clear()
+            self.stroke_context = None
+            self.plot_id = None
+            self.plot_revision = None
+            self.plot_indices.clear()
+            self.plot_series.clear()
+            self.draw_series([])
+            self.reload_sources()
+            self.refresh_results()
+            self.poll()
+
+        self.run("reconnect", connect, connected)
+
     def poll(self):
         if self.client._closed:
             return
         self.run("snapshot", lambda: self.client.engine.snapshot(), self.show_snapshot)
 
     def show_snapshot(self, s):
+        self.reconnect_button.hide()
         self.snapshot = s
         self.protocol_live.show_steps(s.protocol_steps)
         e = s.experiment
@@ -1506,11 +2127,7 @@ class MainWindow(QMainWindow):
             f"{s.measurement.state.capitalize()} • {s.measurement.point_count} points • {e.operation or s.operation or 'idle'}"
         )
         self.update_buttons()
-        if (
-            s.measurement.measurement_id
-            and self.pages.currentIndex() == 3
-            and self._last_measurement is None
-        ):
+        if s.measurement.measurement_id and self.pages.currentIndex() == 3:
             kwargs = dict(
                 measurement_id=self.plot_id,
                 data_revision=self.plot_revision,
@@ -1521,16 +2138,68 @@ class MainWindow(QMainWindow):
                 lambda: self.client.emstat.data_since(**kwargs),
                 self.show_points,
             )
-        if s.measurement.busy:
-            self._last_measurement = None
-        self.run("events", lambda: self.client.engine.events(), self.show_events)
+        self.queue_progress.setVisible(e.manual_play_plan_index is not None)
+        if e.manual_play_plan_index is not None:
+            self.queue_progress.setRange(0, e.manual_play_plan_count)
+            self.queue_progress.setValue(e.manual_play_plan_index - 1)
+            self.queue_progress.setFormat(
+                f"{e.manual_play_plan_index - 1} of {e.manual_play_plan_count} experiments completed"
+            )
+
+            self.status.setText(
+                f"Experiment {e.manual_play_plan_index} of {e.manual_play_plan_count} · {e.manual_play_next_stage}"
+            )
+        import time
+
+        index = e.manual_play_plan_index
+        now = time.monotonic()
+        if index is None or e.manual_play_state != "running":
+            self._queue_timing = None
+        elif self._queue_timing is None or index < self._queue_timing[0]:
+            self._queue_timing = (index, now, index, now)
+        elif index > self._queue_timing[0]:
+            first, started, previous, boundary = self._queue_timing
+            if index != previous:
+                boundary = now
+                self._queue_timing = (first, started, index, boundary)
+            estimate = (
+                (boundary - started)
+                / (index - first)
+                * (e.manual_play_plan_count - index + 1)
+            )
+            self.status.setText(
+                self.status.text() + f" · about {max(1, round(estimate / 60))} min left"
+            )
+        self.timer.setInterval(300 if s.busy else 1000)
+        self.run(
+            "events",
+            lambda: self.client.engine.events_since(self.event_cursor),
+            self.show_events,
+        )
+
+    def visible_events(self, batch):
+        return [
+            f"{kind}: {message}"
+            for kind, message in batch
+            if not self.event_filter.currentIndex()
+            or kind in {"failed", "abort", "error"}
+        ]
+
+    def filter_events(self):
+        self.event_log.setPlainText("\n".join(self.visible_events(self.event_history)))
 
     def show_events(self, events):
-        if events != self._last_events:
-            self.event_log.setPlainText(
-                "\n".join(f"{kind}: {message}" for kind, message in events)
-            )
-            self._last_events = events
+        self.event_cursor, batch = events
+        if batch:
+            bar = self.event_log.verticalScrollBar()
+            position = bar.value()
+            follow = position == bar.maximum()
+            self.event_history = (self.event_history + list(batch))[-500:]
+            lines = self.visible_events(batch)
+            if lines:
+                self.event_log.appendPlainText("\n".join(lines))
+            if not follow:
+                bar.setValue(position)
 
     def update_buttons(self):
         if self.snapshot is None:
@@ -1556,7 +2225,26 @@ class MainWindow(QMainWindow):
         )
 
     def stop_instruments(self):
-        self.call("engine", "abort", callback=lambda _: self.go(5))
+        self.stop_notice.setText("Waiting for instrument stop responses…")
+        self.stop_notice.show()
+
+        def stopped(result):
+            details = list(result.errors)
+            if result.runze_stop_requested:
+                details.append("Runze stop requested")
+            if result.emstat_abort_requested:
+                details.append("EmStat abort requested")
+            self.stop_notice.setText(
+                ". ".join(details or ["No active device acknowledged a stop"])
+                + ". Inspect instrument state."
+            )
+            self.go(5)
+
+        self.run(
+            "command-abort",
+            lambda: self.client.request("call", "engine", "abort").result(timeout=8),
+            stopped,
+        )
 
     def closeEvent(self, event):
         if getattr(self, "_closed_ready", False):

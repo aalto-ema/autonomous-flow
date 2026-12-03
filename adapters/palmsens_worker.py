@@ -1,5 +1,6 @@
 """Own the PalmSens/.NET SDK in an isolated process with bounded IPC waits."""
 
+import logging
 import multiprocessing as mp
 import threading
 import time
@@ -69,15 +70,11 @@ def _worker(normal, control):
                 if name == "shutdown":
                     break
                 if name == "abort":
-
-                    def abort():
-                        try:
-                            instrument.abort_measurement()
-                        except Exception:
-                            pass
-
-                    threading.Thread(target=abort, daemon=True).start()
-                    control.send(True)
+                    try:
+                        control.send(("result", instrument.abort_measurement()))
+                    except Exception as error:
+                        logging.exception("PalmSens abort failed")
+                        control.send(("error", str(error)))
             if normal in ready:
                 name, kwargs = normal.recv()
                 if busy:
@@ -101,6 +98,7 @@ class PalmSensWorker:
         self._start()
 
     def _start(self):
+        self._abort_timed_out = False
         context = mp.get_context("spawn")
         self._normal, normal = context.Pipe()
         self._control, control = context.Pipe()
@@ -172,13 +170,19 @@ class PalmSensWorker:
 
     def abort_measurement(self):
         with self._control_lock:
+            if self._abort_timed_out:
+                raise RuntimeError("Previous abort is unconfirmed; recover the worker")
             if not self._process.is_alive():
-                return False
+                raise RuntimeError("PalmSens worker exited; stop unconfirmed")
             self._control.send("abort")
             if self._control.poll(1):
-                return self._control.recv()
+                kind, value = self._control.recv()
+                if kind == "error":
+                    raise RuntimeError(value)
+                return value
             self.faulted = True
-            return False
+            self._abort_timed_out = True
+            raise TimeoutError("PalmSens abort unconfirmed; inspect instrument")
 
     def _measure(self, name, **kwargs):
         self._active = True

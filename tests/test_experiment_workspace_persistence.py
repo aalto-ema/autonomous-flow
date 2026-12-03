@@ -150,7 +150,7 @@ class ExperimentWorkspaceRepositoryTests(unittest.TestCase):
                     for row in connection.execute("PRAGMA table_info(mixtures)")
                     if row[1] == "protocol_snapshot_json"
                 )
-            self.assertEqual(version, 1)
+            self.assertEqual(version, 2)
             self.assertEqual(protocol_column[3], 1)
 
     def test_nonbaseline_database_version_is_rejected(self) -> None:

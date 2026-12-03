@@ -153,6 +153,16 @@ def _mixture_transfer_specs(
     return mixing_vessel, tuple(transfer_specs)
 
 
+def validate_minimum_strokes(transfers, capacity_ml, minimum_stroke_ml):
+    for transfer in transfers:
+        minimum_steps = transfer.syringe_steps // transfer.liquid_stroke_count
+        minimum_ml = minimum_steps * capacity_ml / 6000
+        if minimum_ml + 1e-12 < minimum_stroke_ml:
+            raise ValueError(
+                f"{transfer.source_config_key}: an individual stroke is {minimum_ml:g} mL, below the configured {minimum_stroke_ml:g} mL minimum. Use a more dilute stock or a larger recipe."
+            )
+
+
 def build_mixture_transfer_diagnostics(
     *,
     plumbing: RunzePlumbingConfig,
