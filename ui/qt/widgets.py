@@ -2,6 +2,7 @@ import threading
 
 from PySide6.QtCore import QAbstractTableModel, QObject, Qt, Signal
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -40,6 +41,8 @@ def number(value, minimum: float = 0, maximum: float = 10000, decimals=4, suffix
     widget.setValue(value)
     widget.setSuffix(suffix)
     widget.setKeyboardTracking(False)
+    widget.setMaximumWidth(210)
+    widget.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
     return widget
 
 
@@ -48,6 +51,8 @@ def integer(value, minimum=1, maximum=1000):
     widget.setRange(minimum, maximum)
     widget.setValue(value)
     widget.setKeyboardTracking(False)
+    widget.setMaximumWidth(210)
+    widget.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
     return widget
 
 
@@ -113,6 +118,7 @@ class MethodEditor(QWidget):
         self.kind.addItems([d[0] for d in self.definitions])
         layout.addWidget(self.kind)
         self.pages = QStackedWidget()
+        self.pages.setMaximumHeight(310)
         self.pages.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
         )
@@ -121,6 +127,7 @@ class MethodEditor(QWidget):
         for label, cls, fields in self.definitions:
             page = QWidget()
             form = QFormLayout(page)
+            form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
             values = {}
             for key, title, value, minimum, maximum, suffix in fields:
                 widget = (

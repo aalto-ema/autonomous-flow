@@ -54,37 +54,17 @@ from ui.qt.plot_data import display_points
 from ui.qt.protocol_view import ProtocolLegend, ProtocolView, icon
 from ui.qt.widgets import MethodEditor, Tasks, integer, number, table
 
-STYLE = """
-QMainWindow, QDialog { background: #f4f6fa; color: #18283b; }
-QLabel { color: #18283b; }
-QGroupBox { background: white; border: 1px solid #dce3ed; border-radius: 9px; margin-top: 16px; padding: 16px 12px 10px; font-weight: 600; }
-QGroupBox::title { subcontrol-origin: margin; left: 14px; padding: 0 4px; }
-QPushButton { background: white; color: #213650; border: 1px solid #c5d1e0; border-radius: 6px; padding: 8px 14px; min-height: 19px; }
-QPushButton:hover { background: #eaf1fc; border-color: #8bafe0; }
-QPushButton:disabled { color: #7d8999; background: #edf0f5; border-color: #dde3eb; }
-QPushButton[primary="true"] { background: #235fba; color: white; border-color: #235fba; }
-QPushButton[primary="true"]:disabled { background: #a0b8da; border-color: #a0b8da; }
-QPushButton[danger="true"] { background: #bd3434; color: white; border-color: #bd3434; font-weight: 700; }
-QPushButton[danger="true"]:disabled { background: #d2a0a0; border-color: #d2a0a0; }
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { background: white; color: #18283b; border: 1px solid #c5d1e0; border-radius: 5px; padding: 5px; min-height: 22px; }
-QTableView { background: white; color: #18283b; alternate-background-color: #f3f6fb; gridline-color: #e5ebf3; selection-background-color: #d8e7fc; selection-color: #18283b; }
-QHeaderView::section { background: #eaf0f8; color: #284463; padding: 7px; border: none; }
-QListWidget { background: #172e49; color: #e7eef9; border: none; padding: 8px; }
-QListWidget::item { padding: 13px 10px; border-radius: 5px; }
-QListWidget::item:selected { background: #2c527f; }
-QPlainTextEdit { background: white; color: #284463; border: 1px solid #dce3ed; border-radius: 6px; }
-QCheckBox { color: #18283b; spacing: 7px; }
-"""
+from ui.qt.theme import STYLE, stylesheet
 
 
 class MainWindow(QMainWindow):
     page_names = [
-        "Start here",
-        "Instruments and sources",
-        "Plan experiments",
-        "Live measurement",
-        "Saved results",
-        "Maintenance and recovery",
+        "Overview",
+        "Setup",
+        "Experiments",
+        "Run",
+        "Results",
+        "Maintenance",
         "Manual controls",
         "Help",
     ]
@@ -138,9 +118,9 @@ class MainWindow(QMainWindow):
         title.setStyleSheet("font-weight:700; font-size:18px; letter-spacing:1px;")
         bar.addWidget(title)
         self.mode = QLabel(
-            "SIMULATION • generated data, no hardware"
+            "SIMULATION"
             if client.info["simulation"]
-            else "INSTRUMENT CONTROL"
+            else "INSTRUMENTS"
         )
         self.mode.setStyleSheet(
             "color:#9c6500;" if client.info["simulation"] else "color:#235fba;"
@@ -152,11 +132,11 @@ class MainWindow(QMainWindow):
             control=True,
         )
         bar.addWidget(self.mode_switch)
-        bar.addStretch()
+        bar.addStretch(1)
         self.status = QLabel("Starting engine…")
-        bar.addWidget(self.status)
+        self.status.setWordWrap(True)
         self.pause = self.button(
-            "Pause after this stage",
+            "Pause",
             lambda: self.call("engine", "request_pause"),
             control=True,
         )
@@ -171,6 +151,8 @@ class MainWindow(QMainWindow):
         )
         bar.addWidget(self.stop)
         outer.addWidget(top)
+        self.status.setContentsMargins(20, 2, 20, 6)
+        outer.addWidget(self.status)
         self.stop_notice = QLabel()
         self.stop_notice.setWordWrap(True)
         self.stop_notice.setStyleSheet("background:#8c2727;color:white;padding:8px")
@@ -184,7 +166,9 @@ class MainWindow(QMainWindow):
         split = QSplitter()
         outer.addWidget(split, 1)
         self.navigation = QListWidget()
-        self.navigation.addItems(self.page_names)
+        for page in (0, 2, 3, 4, 1, 5, 6, 7):
+            self.navigation.addItem(self.page_names[page])
+            self.navigation.item(self.navigation.count() - 1).setData(Qt.ItemDataRole.UserRole, page)
         for row, symbol in enumerate(
             (
                 "complete",
@@ -199,8 +183,8 @@ class MainWindow(QMainWindow):
         ):
             self.navigation.item(row).setIcon(icon(symbol))
         self.navigation.setAccessibleName("Workspace navigation")
-        self.navigation.setMaximumWidth(240)
-        self.navigation.setMinimumWidth(195)
+        self.navigation.setMaximumWidth(180)
+        self.navigation.setMinimumWidth(152)
         split.addWidget(self.navigation)
         self.pages = QStackedWidget()
         split.addWidget(self.pages)
@@ -208,6 +192,7 @@ class MainWindow(QMainWindow):
         self.layouts: list[QVBoxLayout] = []
         for title in self.page_names:
             content = QWidget()
+            content.setObjectName("pageSurface")
             layout = QVBoxLayout(content)
             self.layouts.append(layout)
             layout.setContentsMargins(24, 20, 24, 20)
@@ -220,7 +205,9 @@ class MainWindow(QMainWindow):
             scroll.setFrameShape(QScrollArea.Shape.NoFrame)
             scroll.setWidget(content)
             self.pages.addWidget(scroll)
-        self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.navigation.currentRowChanged.connect(
+            lambda row: self.pages.setCurrentIndex(self.navigation.item(row).data(Qt.ItemDataRole.UserRole))
+        )
         self.navigation.setCurrentRow(0)
         self.activity = QWidget()
         activity_row = QHBoxLayout(self.activity)
@@ -275,22 +262,7 @@ class MainWindow(QMainWindow):
     def apply_theme(self, dark):
         self.settings.setValue("darkAppearance", dark)
         # Native labels with custom foregrounds also need the corresponding palette.
-        theme = STYLE
-        if dark:
-            for light, night in {
-                "#f4f6fa": "#17212b",
-                "#18283b": "#e6edf4",
-                "background: white": "background: #25313d",
-                "#213650": "#ebf2fa",
-                "#eaf1fc": "#374c62",
-                "#f3f6fb": "#202c38",
-                "#eaf0f8": "#283849",
-                "#284463": "#dceafa",
-                "#edf0f5": "#263441",
-                "#235fba": "#3767a5",
-            }.items():
-                theme = theme.replace(light, night)
-        self.setStyleSheet(theme)
+        self.setStyleSheet(stylesheet(dark))
         for label in self.findChildren(QLabel):
             original = label.property("dayStyle")
             if original is None:
@@ -318,6 +290,7 @@ class MainWindow(QMainWindow):
         b.clicked.connect(action)
         b.setProperty("primary", primary)
         b.setAccessibleName(text)
+        b.setToolTip(text)
         if not control:
             self.action_buttons.append(b)
         return b
@@ -414,7 +387,10 @@ class MainWindow(QMainWindow):
             self.poll()
 
     def go(self, index):
-        self.navigation.setCurrentRow(index)
+        for row in range(self.navigation.count()):
+            if self.navigation.item(row).data(Qt.ItemDataRole.UserRole) == index:
+                self.navigation.setCurrentRow(row)
+                break
 
     def _overview(self):
         layout = self.layouts[0]
