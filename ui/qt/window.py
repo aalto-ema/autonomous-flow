@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config.runze_setup import RUNZE_PLUMBING
+from config.plumbing_profile import load_plumbing
 from controllers.experiment_controller import (
     ExperimentCleanupSettings,
     ManualExperimentPlanRequest,
@@ -92,6 +92,7 @@ class MainWindow(QMainWindow):
     def __init__(self, client):
         super().__init__()
         self.replacement = None
+        self.plumbing = load_plumbing(client.root)
         self.client = client
         self._closed_ready = False
         self.setWindowTitle("Autonomous Flow — laboratory workspace")
@@ -495,11 +496,41 @@ class MainWindow(QMainWindow):
 
         self.run("connect-simulated-instruments", connect, connected)
 
+    def configure_ports(self):
+        from ui.qt.setup_editor import SetupEditor
+
+        dialog = SetupEditor(self.plumbing, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        def saved(_):
+            self.message.setText("Plumbing saved. Reconnecting workspace…")
+            self.timer.stop()
+            old = self.client
+            from engine.process import EngineClient
+
+            def restart():
+                old.close()
+                return EngineClient(old.root, simulate=old.info["simulation"])
+
+            def ready(client):
+                self.replacement = MainWindow(client)
+                self.replacement.show()
+                self._closed_ready = True
+                self.close()
+
+            self.run("switch-workspace", restart, ready)
+
+        self.call("engine", "configure_plumbing", {"payload": dialog.payload}, saved)
+
     def _sources(self):
         layout = self.layouts[1]
         self.note(
             layout,
             "Connect instruments first. Sources are the bottles attached to the selector valve; water is the balance diluent.",
+        )
+        layout.addWidget(
+            self.button("Configure connected ports…", self.configure_ports)
         )
         connection = self.group("Instrument connections", layout)
         row = QHBoxLayout()
@@ -627,9 +658,9 @@ class MainWindow(QMainWindow):
         self.substances = substances
         states = {p.selector_port: p.status for p in snapshot.priming}
         assignments = {e.selector_port: e for e in config.entries}
-        self.sources.setRowCount(len(RUNZE_PLUMBING.liquid_sources))
+        self.sources.setRowCount(len(self.plumbing.liquid_sources))
         self.source_widgets = {}
-        for row, p in enumerate(RUNZE_PLUMBING.liquid_sources):
+        for row, p in enumerate(self.plumbing.liquid_sources):
             entry = assignments.get(
                 p.number, SourceConfigurationEntry(p.number, p.key, None, False)
             )
@@ -742,7 +773,7 @@ class MainWindow(QMainWindow):
                 w[0].isChecked(),
                 w[3].value() if w[2].currentIndex() == 1 else None,
             )
-            for p in RUNZE_PLUMBING.liquid_sources
+            for p in self.plumbing.liquid_sources
             for w in [self.source_widgets[p.number]]
         )
         self.call(
@@ -786,7 +817,7 @@ class MainWindow(QMainWindow):
         state, ok = QInputDialog.getItem(
             self,
             "Confirm physical line condition",
-            "Inspect this tube. What does it actually contain?",
+            "Tube contents determine whether the app must prime it. Inspect the tube from the bottle to the selector. What is inside?",
             ["Air filled", "Primed with its assigned stock", "Unknown"],
             0,
             False,
@@ -918,7 +949,21 @@ class MainWindow(QMainWindow):
             layout,
             "Choose a method, enter stock fractions, then review the delivered volumes before starting. Water fills the remaining fraction.",
         )
-        group = self.group("1. Measurement and liquid handling", layout)
+        presets = QHBoxLayout()
+        layout.addLayout(presets)
+        self.preset = QComboBox()
+        self.preset.addItems(
+            [
+                "Choose a starting method…",
+                "Quick current measurement (CA)",
+                "Cyclic voltammetry (CV)",
+                "Linear sweep (LSV)",
+            ]
+        )
+        presets.addWidget(self.preset)
+        presets.addWidget(self.button("Apply starting method", self.apply_preset))
+        presets.addStretch()
+        group = self.group("Measurement method", layout)
         self.method = MethodEditor()
         protocol_row = QHBoxLayout()
         group.addLayout(protocol_row)
@@ -1002,8 +1047,8 @@ class MainWindow(QMainWindow):
         )
         row.addWidget(self.plan_button)
         row.addWidget(self.button("Suggest next recipe…", self.suggest_recipe))
-        row.addWidget(self.button("Save recipe…", self.save_recipe))
-        row.addWidget(self.button("Recall recipe…", self.recall_recipe))
+        row.addWidget(self.button("Save experiment template…", self.save_recipe))
+        row.addWidget(self.button("Use experiment template…", self.recall_recipe))
         self.proposal_count = 0
         self.fraction_note = self.note(group, "")
         self.preview, self.preview_model = table(
@@ -1146,7 +1191,7 @@ class MainWindow(QMainWindow):
                     fractions["water"] = max(0, 1 - total)
                     try:
                         transfers = build_mixture_transfer_diagnostics(
-                            plumbing=RUNZE_PLUMBING,
+                            plumbing=self.plumbing,
                             syringe_volume_ml=context[2],
                             source_fractions=fractions,
                             total_volume_ml=context[1],
@@ -1213,6 +1258,18 @@ class MainWindow(QMainWindow):
             if e.enabled
         )
 
+    def apply_preset(self):
+        index = self.preset.currentIndex() - 1
+        if index < 0:
+            return
+        self.method.kind.setCurrentIndex(index)
+        self.workflow.setCurrentIndex(0)
+        self.count.setValue(1)
+        self.invalidate_plan()
+        self.message.setText(
+            "Starting method selected. Existing stock records remain available in Instruments and sources."
+        )
+
     def save_recipe(self):
         import json
 
@@ -1230,6 +1287,31 @@ class MainWindow(QMainWindow):
                     for c in range(1, self.queue.columnCount())
                 ],
             ]
+            from dataclasses import asdict
+
+            recipes[name.strip()].append(
+                {
+                    "method": self.method.kind.currentIndex(),
+                    "settings": asdict(self.method.settings()),
+                    "workflow": self.workflow.currentIndex(),
+                    "handling": {
+                        key: getattr(self, key).value()
+                        for key in (
+                            "count",
+                            "displacement",
+                            "handling",
+                            "approach",
+                            "flow",
+                            "inlet_rpm",
+                            "line_rinse",
+                            "rinse",
+                            "cycles",
+                            "cell_rinse",
+                        )
+                    },
+                    "water": self.water.currentIndex(),
+                }
+            )
             self.settings.setValue("recipes", json.dumps(recipes))
 
     def recall_recipe(self):
@@ -1243,10 +1325,19 @@ class MainWindow(QMainWindow):
             self, "Recall recipe", "Recipe", sorted(recipes), 0, False
         )
         if ok:
-            sources, values = recipes[name]
+            sources, values, *options = recipes[name]
             if tuple(map(tuple, sources)) != self.recipe_sources():
                 self.message.setText("This recipe uses different source assignments.")
                 return
+            if options:
+                parameters = options[0]
+                self.method.kind.setCurrentIndex(parameters["method"])
+                settings_type = self.method.definitions[parameters["method"]][1]
+                self.method.adopt(settings_type(**parameters["settings"]))
+                self.workflow.setCurrentIndex(parameters["workflow"])
+                for key, value in parameters["handling"].items():
+                    getattr(self, key).setValue(value)
+                self.water.setCurrentIndex(parameters["water"])
             self.append_recipe(name, values)
 
     def append_recipe(self, name, values):
@@ -1478,7 +1569,7 @@ class MainWindow(QMainWindow):
     def _live(self):
         layout = self.layouts[3]
         self.live_status = self.note(layout, "No measurement yet.")
-        self.apparatus = ApparatusView()
+        self.apparatus = ApparatusView(self.plumbing)
         layout.addWidget(self.apparatus)
         self.queue_progress = QProgressBar()
         self.queue_progress.hide()
@@ -2145,7 +2236,7 @@ class MainWindow(QMainWindow):
             )
         )
         self.selector_port = QComboBox()
-        for p in RUNZE_PLUMBING.selector_ports:
+        for p in self.plumbing.selector_ports:
             self.selector_port.addItem(f"{p.label} (port {p.number})", p.number)
         form.addRow("Selector destination", self.selector_port)
         group.addWidget(

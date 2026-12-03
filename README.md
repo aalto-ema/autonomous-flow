@@ -11,7 +11,7 @@ python -m pip install -e .
 python app.py --simulate
 ```
 
-Simulation uses a separate `simulation/` data folder and generated curves. Launch without flags for the workspace chooser. In simulation, choose **Connect simulated instruments** on Start here, then confirm the virtual line contents on Instruments and sources. Simulation uses the same planning, manual controls, maintenance, acquisition, analysis and export screens. Live measurement shows the commanded plumbing route above the curve, history and event tabs. To open instrument control directly:
+Simulation uses a separate `simulation/` data folder and generated curves. Launch normally and use **Try simulation** in the top bar to switch workspaces when instruments are idle. In simulation, choose **Connect simulated instruments** on Start here, then confirm the virtual line contents on Instruments and sources. Simulation uses the same planning, manual controls, maintenance, acquisition, analysis and export screens. Live measurement shows the commanded plumbing route above the curve, history and event tabs. To open instrument control directly:
 
 ```sh
 python app.py --hardware
@@ -60,3 +60,8 @@ pyright --pythonpath .venv/bin/python engine adapters ui app.py
 Tests include an isolated simulated engine, Qt planning/run/results, pause/resume, exclusive ownership, reconnect, command deduplication, interrupted motion, and step rounding. They use local loopback IPC, not external services. The test environment requires the optional browser dependency because existing legacy-panel tests import NiceGUI.
 
 See [migration and architecture](docs/migration/README.md) and [physical validation](docs/migration/hardware-validation.md). Software checks do not establish physical delivery accuracy.
+
+
+The connected-port editor on Instruments and sources maps ports 1–10 to stock bottles, water, air, mixing vessel, flow cell and waste. Disconnect instruments and finish recovery before changing this profile. Saving clears bottle assignments. Tube volumes must match the apparatus. The diagram and execution engine load the same workspace profile.
+
+Experiment templates retain the method, handling and cleaning settings, source identities and a recipe. Existing stock records remain available between launches. Starting-method presets provide CA, CV and LSV entry points.
