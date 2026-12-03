@@ -4,10 +4,11 @@ import json
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from config.runze_setup import RUNZE_PLUMBING
+from ui.qt.connections import load_connections, route_edges
 from ui.qt.protocol_view import icon
 
 
@@ -22,44 +23,43 @@ class PlumbingDrawing(QWidget):
         self.setMinimumHeight(150)
         self.setMaximumHeight(210)
         self.setAccessibleName("Runze plumbing and EmStat electrodes")
+        self.plumbing = plumbing
+        self.connection_path = (
+            layout_path.with_name("apparatus-connections.json") if layout_path else None
+        )
+        self.connections = []
         self.paths = {}
         self.nodes = {}
-        sources = sorted(plumbing.selector_ports, key=lambda p: p.source_kind is None)
-        source_count = sum(p.source_kind is not None for p in sources)
+        sources = [p for p in plumbing.selector_ports if p.source_kind]
+        self.diagram_height = max(190, 44 * len(sources) + 10)
+        self.setMinimumHeight(self.diagram_height)
+        self.setMaximumHeight(self.diagram_height + 20)
         for i, port in enumerate(sources):
-            left = i < source_count
-            x, y = (
-                (115, 20 + i * (150 / max(1, source_count - 1)))
-                if left
-                else (645, 24 + (i - source_count) * 62)
+            self.nodes[port.key] = (
+                95,
+                22 + i * ((self.diagram_height - 44) / max(1, len(sources) - 1)),
+                f"{port.label} · {port.number}",
             )
-            self.nodes[port.key] = (x, y, f"{port.label} · {port.number}")
-            self.paths[port.key] = [
-                (x + 88 if left else x - 88, y),
-                (260 if left else 495, y),
-                (375, 100),
-            ]
+        for port in plumbing.selector_ports:
+            if port.destination_kind:
+                position = {
+                    "mixing_vessel": (415, 105),
+                    "flow_cell": (735, 105),
+                    "waste": (860, 165),
+                }[port.destination_kind]
+                self.nodes[port.key] = (*position, port.label)
         self.nodes.update(
-            selector=(375, 100, "Selector"),
-            pump=(375, 27, "Syringe"),
-            emstat=(865, 148, "EmStat"),
+            selector=(255, 105, "Selector"),
+            pump_valve=(575, 105, "3-way valve"),
+            pump=(575, 28, "Syringe"),
+            emstat=(860, 28, "EmStat"),
         )
-        self.paths["pump"] = [(375, 27), (375, 100)]
-        self.paths["emstat"] = [
-            (self.nodes["flow_cell"][0], self.nodes["flow_cell"][1]),
-            (865, 148),
-        ]
-        self.paths["outlet"] = [
-            (430, 27),
-            (500, 27),
-            (500, self.nodes["waste"][1]),
-            (557, self.nodes["waste"][1]),
-        ]
         self.icons = {
             k: icon(a)
             for k, a in {
                 "selector": "select",
                 "pump": "aspirate",
+                "pump_valve": "select",
                 "emstat": "measure",
                 "flow_cell": "load_cell",
                 "mixing": "prepare",
@@ -79,6 +79,15 @@ class PlumbingDrawing(QWidget):
         self.clock.timeout.connect(self.advance)
 
     def reload_layout(self):
+        try:
+            self.connections = load_connections(
+                self.connection_path, self.plumbing, self.nodes
+            )
+        except (ValueError, OSError, KeyError, TypeError):
+            from ui.qt.connections import default_connections
+
+            self.connections = default_connections(self.plumbing)
+        self.rebuild_paths()
         if self.layout_path and self.layout_path.exists():
             stamp = self.layout_path.stat().st_mtime_ns
             if stamp == self.layout_stamp:
@@ -96,7 +105,7 @@ class PlumbingDrawing(QWidget):
                     ):
                         self.nodes[key] = (
                             max(90, min(860, point[0])),
-                            max(20, min(170, point[1])),
+                            max(20, min(self.diagram_height - 20, point[1])),
                             self.nodes[key][2],
                         )
                 self.layout_stamp = stamp
@@ -105,19 +114,17 @@ class PlumbingDrawing(QWidget):
         self.rebuild_paths()
 
     def rebuild_paths(self):
-        selector = self.nodes["selector"][:2]
-        for key in self.nodes:
-            if key not in {"selector", "pump", "emstat"}:
-                self.paths[key] = [self.nodes[key][:2], selector]
-        self.paths["pump"] = [self.nodes["pump"][:2], selector]
-        self.paths["emstat"] = [self.nodes["flow_cell"][:2], self.nodes["emstat"][:2]]
-        self.paths["outlet"] = [self.nodes["pump"][:2], self.nodes["waste"][:2]]
+        self.paths = {
+            str(i): [self.nodes[e["source"]][:2], self.nodes[e["target"]][:2]]
+            for i, e in enumerate(self.connections)
+        }
 
     def diagram_point(self, event):
-        scale = min(self.width() / 950, self.height() / 190)
+        scale = min(self.width() / 950, self.height() / self.diagram_height)
         return (
             (event.position().x() - (self.width() - 950 * scale) / 2) / scale,
-            (event.position().y() - (self.height() - 190 * scale) / 2) / scale,
+            (event.position().y() - (self.height() - self.diagram_height * scale) / 2)
+            / scale,
         )
 
     def mousePressEvent(self, event):
@@ -138,7 +145,7 @@ class PlumbingDrawing(QWidget):
             x, y = self.diagram_point(event)
             self.nodes[self.dragging] = (
                 max(90, min(860, x)),
-                max(20, min(170, y)),
+                max(20, min(self.diagram_height - 20, y)),
                 self.nodes[self.dragging][2],
             )
             self.rebuild_paths()
@@ -165,10 +172,13 @@ class PlumbingDrawing(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        scale = min(self.width() / 950, self.height() / 190)
-        p.translate((self.width() - 950 * scale) / 2, (self.height() - 190 * scale) / 2)
+        scale = min(self.width() / 950, self.height() / self.diagram_height)
+        p.translate(
+            (self.width() - 950 * scale) / 2,
+            (self.height() - self.diagram_height * scale) / 2,
+        )
         p.scale(scale, scale)
-        p.fillRect(QRectF(1, 1, 948, 188), QColor("#eff5f5"))
+        p.fillRect(QRectF(1, 1, 948, self.diagram_height - 2), QColor("#eff5f5"))
         for key, points in self.paths.items():
             highlighted = key in self.active
             p.setPen(
@@ -177,12 +187,30 @@ class PlumbingDrawing(QWidget):
                     3 if highlighted else 1.6,
                 )
             )
-            if key == "emstat":
+            if self.connections[int(key)]["kind"] == "electrical":
                 pen = p.pen()
                 pen.setStyle(Qt.PenStyle.DashLine)
                 p.setPen(pen)
             for a, b in zip(points, points[1:]):
                 p.drawLine(QPointF(*a), QPointF(*b))
+            if key in self.moving:
+                a, b = points[0], points[-1]
+                if not self.moving[key]:
+                    a, b = b, a
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                length = math.hypot(dx, dy) or 1
+                ux, uy = dx / length, dy / length
+                mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                p.setBrush(QColor("#00796d"))
+                p.drawPolygon(
+                    QPolygonF(
+                        [
+                            QPointF(mid[0] + ux * 9, mid[1] + uy * 9),
+                            QPointF(mid[0] - ux * 6 - uy * 5, mid[1] - uy * 6 + ux * 5),
+                            QPointF(mid[0] - ux * 6 + uy * 5, mid[1] - uy * 6 - ux * 5),
+                        ]
+                    )
+                )
             if key in self.moving and not self.reduced_motion:
                 t = self.phase if self.moving[key] else 1 - self.phase
                 t = min(t, 0.999) * (len(points) - 1)
@@ -195,7 +223,11 @@ class PlumbingDrawing(QWidget):
                 )
         for key, (x, y, label) in self.nodes.items():
             active = key in self.active
-            w = 172 if key not in {"selector", "pump", "emstat"} else 112
+            w = (
+                160
+                if key in {p.key for p in self.plumbing.selector_ports if p.source_kind}
+                else 112
+            )
             box = QRectF(x - w / 2, y - 17, w, 34)
             p.setBrush(QColor("#d2f3e8" if active else "#ffffff"))
             p.setPen(
@@ -302,7 +334,48 @@ class ApparatusView(QWidget):
                 else "Queue paused · " + caption
             )
             moving.clear()
-        self.diagram.active = active
+
+        def resolve(text):
+            text = text.lower()
+            if "waste" in text:
+                return "waste"
+            if "syringe" in text:
+                return "pump"
+            if "common line" in text:
+                return "pump_valve"
+            for port in self.plumbing.selector_ports:
+                if port.label.lower() in text or f"port {port.number}" in text:
+                    return port.key
+            return None
+
+        moving = {}
+        if (
+            step
+            and step.status == "running"
+            and step.action not in {"measure", "wait", "select", "pause", "stop"}
+        ):
+            parts = step.route.split("→")
+            if len(parts) >= 2:
+                start, end = resolve(parts[0]), resolve(parts[-1])
+                if start and end:
+                    moving = dict(route_edges(self.diagram.connections, start, end))
+            elif step.action in {"aspirate", "prime", "condition"}:
+                start = resolve(step.route)
+                if start:
+                    moving = dict(route_edges(self.diagram.connections, start, "pump"))
+            if step.action == "flow":
+                mixing = next(
+                    p.key
+                    for p in self.plumbing.selector_ports
+                    if p.destination_kind == "mixing_vessel"
+                )
+                moving = dict(route_edges(self.diagram.connections, mixing, "waste"))
+        if (
+            state.workflow_phase == "recovery_required"
+            or state.manual_play_state == "paused"
+        ):
+            moving.clear()
+        self.diagram.active = active | set(moving)
         self.diagram.moving = moving
         if moving and self.isVisible() and not self.diagram.reduced_motion:
             if not self.diagram.clock.isActive():

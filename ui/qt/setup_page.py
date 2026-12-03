@@ -2,7 +2,6 @@
 
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -15,7 +14,8 @@ from PySide6.QtWidgets import (
 
 from storage.experiment_repository import SourceConfigurationEntry
 from ui.qt.apparatus import ApparatusView
-from ui.qt.widgets import number
+from ui.qt.widgets import ChoiceBox as QComboBox
+from ui.qt.widgets import FractionInput, number
 
 
 def build_setup(w):
@@ -38,6 +38,7 @@ def build_setup(w):
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
     w.sources = QWidget()
+    w.sources.setObjectName("pageSurface")
     w.source_rows = QVBoxLayout(w.sources)
     scroll.setWidget(w.sources)
     source_layout.addWidget(scroll, 1)
@@ -95,7 +96,7 @@ def build_setup(w):
     tabs.addTab(apparatus, "Apparatus")
     w.note(
         apparatus_layout,
-        "Configure the physical connections for one syringe, selector and flow cell. Electrical and liquid connections use different line styles. Additional pumps require engine support.",
+        "Apparatus map: source bottles → source selector → mixing vessel → three-way syringe valve → flow cell → waste. Edit tubing connections to match your setup. Dashed links are electrical; port assignments and calibrated transfer routines remain separate.",
     )
     apparatus_layout.addWidget(
         ApparatusView(
@@ -107,6 +108,23 @@ def build_setup(w):
     w.note(
         apparatus_layout,
         "Drag components to arrange the diagram. Layout changes do not change physical connections; use Edit apparatus for routing.",
+    )
+
+    def edit_connections():
+        from ui.qt.connections import ConnectionEditor
+
+        diagram = apparatus.findChildren(ApparatusView)[0].diagram
+        dialog = ConnectionEditor(
+            w.client.root / "apparatus-connections.json", w.plumbing, diagram.nodes, w
+        )
+        if dialog.exec():
+            diagram.reload_layout()
+            diagram.update()
+            w.apparatus.diagram.reload_layout()
+            w.apparatus.diagram.update()
+
+    apparatus_layout.addWidget(
+        w.button("Edit tubing connections…", edit_connections, control=True)
     )
     used = len(w.plumbing.selector_ports)
     w.note(
@@ -126,8 +144,11 @@ def build_setup(w):
             "All normal controls use simulated devices in this workspace. Generated results are kept separate from instrument data.",
         )
         pace = QComboBox()
-        pace.addItem("Realistic pacing", "realistic")
+        pace.addItem("10% speed · slow walkthrough", "slow")
+        pace.addItem("5% speed · very slow walkthrough", "very_slow")
+        pace.addItem("100% speed · previous pacing", "realistic")
         pace.addItem("Fast walkthrough", "fast")
+        pace.setCurrentIndex(max(0, pace.findData(w.client.engine.simulation_speed)))
         sim.addWidget(pace)
         sim.addWidget(
             w.button(
@@ -264,17 +285,35 @@ def populate_sources(w, assignments, states, allowances, stocks):
             [
                 "Fill remaining mixture volume"
                 if p.key == "water"
-                else "Set percentage per mixture",
-                "Same percentage in every mixture",
+                else "Choose separately for each mixture",
+                "Keep constant across the batch",
             ]
         )
         policy.setCurrentIndex(entry.locked_fraction is not None)
-        fraction = number(entry.locked_fraction or 0, 0, 1, 4)
+        fraction = FractionInput(entry.locked_fraction or 0)
         fraction.setEnabled(policy.currentIndex() == 1)
         details = QWidget()
         form = QFormLayout(details)
         form.addRow("Recipe use", policy)
-        form.addRow("Fixed fraction (0–1)", fraction)
+        form.addRow("Constant percentage", fraction)
+        explanation = QLabel()
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+
+        def explain(
+            _, choice=policy, amount=fraction, label=explanation, water=p.key == "water"
+        ):
+            label.setText(
+                f"This liquid stays at {amount.value():.1%} in every mixture. Other variable liquids may change; water fills the remainder."
+                if choice.currentIndex()
+                else "Water automatically fills the remaining percentage."
+                if water
+                else "Choose this liquid's percentage separately in each experiment row."
+            )
+
+        policy.currentIndexChanged.connect(explain)
+        fraction.valueChanged.connect(explain)
+        explain(0)
         toggle = QCheckBox("Recipe defaults")
         toggle.toggled.connect(details.setVisible)
         layout.addWidget(toggle)

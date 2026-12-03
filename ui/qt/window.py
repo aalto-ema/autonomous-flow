@@ -11,7 +11,6 @@ from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QBoxLayout,
     QCheckBox,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -56,6 +55,7 @@ from ui.qt.apparatus import ApparatusView
 from ui.qt.plot_data import display_points
 from ui.qt.protocol_view import ProtocolLegend, ProtocolView, icon
 from ui.qt.theme import STYLE, stylesheet
+from ui.qt.widgets import ChoiceBox as QComboBox
 from ui.qt.widgets import (
     FractionInput,
     MethodEditor,
@@ -82,6 +82,10 @@ class MainWindow(QMainWindow):
     saved_axes: Axes
     mark_peaks: QCheckBox
     loaded_note: QLabel
+    result_plot_mode: QComboBox
+    metric_groups: dict[str, list]
+    result_metric_choice: QComboBox
+    result_plot_hint: QLabel
 
     page_names = [
         "Overview",
@@ -141,6 +145,11 @@ class MainWindow(QMainWindow):
         bar.setContentsMargins(20, 12, 20, 12)
         title = QLabel("AUTONOMOUS FLOW")
         title.setStyleSheet("font-weight:700; font-size:18px; letter-spacing:1px;")
+        self.sidebar_toggle = self.button(
+            "Hide sidebar", self.toggle_sidebar, control=True
+        )
+        self.sidebar_toggle.setShortcut(QKeySequence("Ctrl+B"))
+        bar.addWidget(self.sidebar_toggle)
         bar.addWidget(title)
         self.mode = QLabel("SIMULATION" if client.info["simulation"] else "INSTRUMENTS")
         self.mode.setStyleSheet(
@@ -185,6 +194,7 @@ class MainWindow(QMainWindow):
         split = QSplitter()
         outer.addWidget(split, 1)
         self.navigation = QListWidget()
+        self.navigation.setObjectName("navigation")
         for page in (0, 2, 3, 4, 1, 5, 6, 7):
             self.navigation.addItem(self.page_names[page])
             self.navigation.item(self.navigation.count() - 1).setData(
@@ -248,6 +258,10 @@ class MainWindow(QMainWindow):
         activity_row.addWidget(self.activity_label, 1)
         outer.addWidget(self.activity)
         self.activity.hide()
+        self.activity_delay = QTimer(self)
+        self.activity_delay.setSingleShot(True)
+        self.activity_delay.setInterval(450)
+        self.activity_delay.timeout.connect(self.show_slow_activity)
         self._overview()
         self._sources()
         self._experiments()
@@ -307,6 +321,12 @@ class MainWindow(QMainWindow):
         geometry = self.settings.value("geometry")
         if geometry:
             self.restoreGeometry(geometry)
+        self.navigation.setVisible(
+            bool(self.settings.value("sidebarVisible", True, type=bool))
+        )
+        self.sidebar_toggle.setText(
+            "Hide sidebar" if not self.navigation.isHidden() else "Show sidebar"
+        )
         self.reload_sources()
         self.poll()
 
@@ -396,7 +416,24 @@ class MainWindow(QMainWindow):
                 for k in active
             )
         )
-        self.activity.setVisible(bool(active))
+        if not active:
+            self.activity_delay.stop()
+            self.activity.hide()
+        elif any(k.startswith("command-") for k in active):
+            self.activity_delay.stop()
+            self.activity.show()
+        elif not self.activity.isVisible() and not self.activity_delay.isActive():
+            self.activity_delay.start()
+
+    def show_slow_activity(self):
+        if self.pending - {"snapshot", "events", "live-points"}:
+            self.activity.show()
+
+    def toggle_sidebar(self):
+        visible = not self.navigation.isVisible()
+        self.navigation.setVisible(visible)
+        self.sidebar_toggle.setText("Hide sidebar" if visible else "Show sidebar")
+        self.settings.setValue("sidebarVisible", visible)
 
     def call(self, target, name, kwargs=None, callback=None):
         self.message.setText(name.replace("_", " ").capitalize() + "…")
@@ -522,7 +559,10 @@ class MainWindow(QMainWindow):
 
         def switch():
             client.close()
-            return EngineClient(root, simulate=simulate)
+            new_client = EngineClient(root, simulate=simulate)
+            if simulate:
+                getattr(new_client, "engine").configure_simulation(speed="slow")
+            return new_client
 
         def ready(new_client):
             self.replacement = MainWindow(new_client)
@@ -543,12 +583,17 @@ class MainWindow(QMainWindow):
                 client.runze.connect(port="simulation")
             if not snapshot.emstat_connected:
                 client.emstat.connect()
+            for source in client.engine.snapshot().experiment.priming:
+                if source.status == "unknown":
+                    client.experiment.set_source_line_state(
+                        selector_port=source.selector_port, status="air_filled"
+                    )
 
         def connected(_):
             self.go(1)
             self.reload_sources()
             self.message.setText(
-                "Simulated instruments connected. Confirm the simulated line contents, then plan an experiment."
+                "Simulated instruments connected; new simulated tubes start air-filled. Assign stocks, enable bottles, then save assignments."
             )
             self.poll()
 
@@ -574,6 +619,9 @@ class MainWindow(QMainWindow):
             def ready(client):
                 self.replacement = MainWindow(client)
                 self.replacement.show()
+                self.replacement.go(1)
+                if client.info["simulation"]:
+                    self.replacement.connect_simulated()
                 self._closed_ready = True
                 self.close()
 
@@ -635,8 +683,11 @@ class MainWindow(QMainWindow):
 
         populate_sources(self, assignments, states, allowances, stocks)
         self.dirty = False
+        enabled_count = sum(
+            e.enabled and e.source_stock_id is not None for e in config.entries
+        )
         self.source_hint.setText(
-            f"Saved source configuration revision {config.revision}."
+            f"Saved · {enabled_count} enabled stock(s) available in Experiments. Water fills the remaining mixture volume."
         )
         if changed_revision:
             for row in range(self.queue.rowCount()):
@@ -656,6 +707,17 @@ class MainWindow(QMainWindow):
     def save_sources(self):
         if self.configuration is None:
             return
+        for port in self.plumbing.liquid_sources:
+            widgets = self.source_widgets[port.number]
+            if (
+                port.key != "water"
+                and widgets[0].isChecked()
+                and widgets[1].currentData() is None
+            ):
+                self.source_hint.setText(
+                    f"Choose or create a stock for {port.label} (port {port.number}) before saving. Only assigned, enabled stocks appear in recipes."
+                )
+                return
         entries = tuple(
             SourceConfigurationEntry(
                 p.number,
@@ -938,6 +1000,9 @@ class MainWindow(QMainWindow):
             "Each row prepares one mixture and runs the measurement settings above. Add rows only to compare compositions or repeat a mixture. Measurements per mixture controls repeated measurements on the same preparation.",
         )
         self.queue = QTableWidget(0, 1)
+        self.queue.setShowGrid(False)
+        self.queue.verticalHeader().hide()
+        self.queue.verticalHeader().setDefaultSectionSize(46)
         self.queue.setHorizontalHeaderLabels(["Experiment name"])
         self.queue.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
@@ -968,14 +1033,18 @@ class MainWindow(QMainWindow):
             [
                 "Experiment",
                 "Source",
-                "Requested mL",
-                "Commanded mL",
+                "Recipe target (mL)",
+                "Pump setting (mL)",
                 "Steps",
                 "Strokes",
                 "Rounding %",
             ]
         )
         self.preview.setMinimumHeight(120)
+        self.note(
+            layout,
+            "Recipe target is the volume calculated from your recipe. Pump setting is that target rounded to whole syringe motor steps. Neither is a measured delivered volume; tubing, calibration and bubbles affect actual delivery.",
+        )
         layout.addWidget(self.preview)
         details = QCheckBox("Show pump steps, strokes and rounding")
         details.toggled.connect(
@@ -1719,6 +1788,20 @@ class MainWindow(QMainWindow):
         ):
             self.message.setText("Choose curves with the same x-axis units.")
             return
+        selection = tuple(item.measurement_id for _, item in records)
+
+        def loaded(values):
+            if self.result_plot_mode.currentIndex() != 0:
+                return
+            current = tuple(
+                self.result_for_index(i)[1].measurement_id
+                for i in self.result_table.selectionModel().selectedRows()
+            )
+            if current and current != selection:
+                self.load_result()
+                return
+            self.show_comparison(values)
+
         self.run(
             "load-result",
             lambda: [
@@ -1727,13 +1810,15 @@ class MainWindow(QMainWindow):
                 )
                 for r, item in records
             ],
-            self.show_comparison,
+            loaded,
         )
 
     def show_loaded(self, measurement):
         self.show_comparison([measurement])
 
     def show_comparison(self, measurements):
+        self.result_plot_mode.setCurrentIndex(0)
+        self.mark_peaks.setEnabled(True)
         self._last_measurement = measurements[0]
         self.metric_rows = []
         self.loaded_curves = measurements
@@ -1752,8 +1837,20 @@ class MainWindow(QMainWindow):
                     }:
                         self.saved_axes.annotate(f"{y[i]:.3g} µA", (x[i], y[i]))
             self.saved_canvas.draw_idle()
+        conditions = []
+        for index in self.result_table.selectionModel().selectedRows():
+            _, record = self.result_for_index(index)
+            conditions.append(
+                f"{record.measurement_name or record.measurement_type} · {self.display_date(record.created_at)}\n"
+                + ", ".join(
+                    f"{key.replace('_', ' ')}: {value}"
+                    for key, value in record.settings.items()
+                )
+            )
         self.loaded_note.setText(
-            "\n".join(
+            "\n\n".join(conditions)
+            + "\n\nSource files:\n"
+            + "\n".join(
                 f"Curve {i + 1}: {m.file_name}" for i, m in enumerate(measurements)
             )
         )
@@ -1794,37 +1891,56 @@ class MainWindow(QMainWindow):
             return rows
 
         def draw(rows):
+            if self.result_plot_mode.currentIndex() != 1:
+                return
             groups = {}
             for substance, metric, unit, version, x, y, identifier in rows:
                 groups.setdefault(
                     f"{metric} ({unit}, v{version}) vs {substance}", []
                 ).append((x, y, identifier))
             if not groups:
+                self.result_metric_choice.clear()
+                self.metric_groups = {}
+                self.metric_rows = []
+                self.saved_axes.clear()
+                self.saved_canvas.draw_idle()
                 self.message.setText(
                     "No paired concentrations and objectives for these rows."
                 )
                 return
-            key, ok = QInputDialog.getItem(
-                self,
-                "Metric vs concentration",
-                "Choose metric and substance",
-                sorted(groups),
-                0,
-                False,
+            previous = self.result_metric_choice.currentText()
+            self.metric_groups = groups
+            self.result_metric_choice.blockSignals(True)
+            self.result_metric_choice.clear()
+            self.result_metric_choice.addItems(sorted(groups))
+            self.result_metric_choice.setCurrentIndex(
+                max(0, self.result_metric_choice.findText(previous))
             )
-            if ok:
-                self.saved_axes.clear()
-                self.metric_rows = groups[key]
-                self.metric_label = key
-                x, y, _ = zip(*self.metric_rows)
-                self.saved_axes.scatter(x, y)
-                self.saved_axes.set_xlabel("Concentration (mol/L)")
-                self.saved_axes.set_ylabel(key.split(" vs ")[0])
-                self.saved_axes.set_title(key)
-                self.saved_canvas.draw_idle()
-                self.loaded_note.setText(f"{len(x)} selected measurement(s)")
+            self.result_metric_choice.blockSignals(False)
+            self.draw_selected_metric()
 
         self.run("metric-plot", fetch, draw)
+
+    def draw_selected_metric(self):
+        key = self.result_metric_choice.currentText()
+        groups = getattr(self, "metric_groups", {})
+        if key not in groups:
+            return
+        self.mark_peaks.setEnabled(False)
+        self.result_plot_hint.setText(
+            "Showing "
+            + key
+            + ". Switch Plot to measurement curves to restore the original data."
+        )
+        self.saved_axes.clear()
+        self.metric_rows = groups[key]
+        self.metric_label = key
+        x, y, _ = zip(*self.metric_rows)
+        self.saved_axes.scatter(x, y)
+        self.saved_axes.set_xlabel("Concentration (mol/L)")
+        self.saved_axes.set_ylabel(key.split(" vs ")[0])
+        self.saved_canvas.draw_idle()
+        self.loaded_note.setText(f"{len(x)} selected measurement(s)")
 
     def export_bundle(self):
         import csv

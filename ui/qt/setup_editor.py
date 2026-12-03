@@ -3,10 +3,8 @@
 from dataclasses import asdict
 
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -17,6 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from config.plumbing_profile import parse_plumbing
+from ui.qt.widgets import ChoiceBox as QComboBox
+from ui.qt.widgets import NumericInput as QDoubleSpinBox
 
 
 class SetupEditor(QDialog):
@@ -27,7 +27,7 @@ class SetupEditor(QDialog):
         self.payload = asdict(profile)
         layout = QVBoxLayout(self)
         note = QLabel(
-            "Match the selector ports to the physical tubing. Disconnect instruments first. Saving preserves unchanged bottle assignments; changed routes need inspection and requires reconnection and tube inspection."
+            "Add the bottle here, then assign its recorded stock and enable it in Setup. Simulation reconnects automatically after saving. For real instruments, disconnect first and inspect changed tubing before use."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -85,7 +85,12 @@ class SetupEditor(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
-        self.table.setColumnWidth(0, 50)
+        self.table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Fixed
+        )
+        self.table.setColumnWidth(0, 55)
+        self.table.verticalHeader().setDefaultSectionSize(46)
+        self.table.setShowGrid(False)
         self.table.verticalHeader().hide()
         add = QPushButton("Add source on next free port")
 

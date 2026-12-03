@@ -5,7 +5,6 @@ from dataclasses import asdict
 from typing import Any
 
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -16,6 +15,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ui.qt.widgets import ChoiceBox as QComboBox
 from ui.qt.widgets import integer, number
 
 HANDLING = (

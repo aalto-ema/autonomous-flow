@@ -3,19 +3,22 @@
 from matplotlib.backends.backend_qt import NavigationToolbar2QT
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PySide6.QtCore import QSize, QSortFilterProxyModel, QTimer
+from PySide6.QtCore import QSize, QSortFilterProxyModel, Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
+    QMenu,
+    QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSplitter,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from ui.qt.widgets import table
+from ui.qt.widgets import ChoiceBox, table
 
 
 def build_results(w):
@@ -45,12 +48,15 @@ def build_results(w):
     w.result_table.setModel(w.results_filter)
     for col in (0, 1, 3, 5):
         w.result_table.setColumnHidden(col, True)
-    w.result_table.setMinimumWidth(240)
+    w.result_table.setMinimumWidth(280)
+    w.result_table.verticalHeader().setSectionResizeMode(
+        w.result_table.verticalHeader().ResizeMode.ResizeToContents
+    )
     w.result_table.horizontalHeader().setStretchLastSection(False)
     w.result_table.horizontalHeader().setSectionResizeMode(
         2, w.result_table.horizontalHeader().ResizeMode.Stretch
     )
-    w.result_table.setColumnWidth(4, 85)
+    w.result_table.setColumnWidth(4, 110)
     left.addWidget(w.result_table, 1)
     w.result_offset = 0
     pages = QHBoxLayout()
@@ -63,18 +69,89 @@ def build_results(w):
     w.selection_timer = QTimer(w)
     w.selection_timer.setSingleShot(True)
     w.selection_timer.setInterval(120)
-    w.selection_timer.timeout.connect(w.load_result)
+    w.selection_timer.timeout.connect(
+        lambda: (
+            w.load_result()
+            if w.result_plot_mode.currentIndex() == 0
+            else w.metric_plot()
+        )
+    )
     w.result_table.selectionModel().selectionChanged.connect(
         lambda *_: w.selection_timer.start()
     )
     w.result_table.selectionModel().selectionChanged.connect(w.load_objectives)
-    tabs = QTabWidget()
-    split.addWidget(tabs)
-    split.setSizes([330, 700])
-    split.setStretchFactor(1, 1)
     chart = QWidget()
     right = QVBoxLayout(chart)
-    tabs.addTab(chart, "Curve")
+    split.addWidget(chart)
+    split.setSizes([280, 750])
+    split.setStretchFactor(1, 1)
+    controls = QHBoxLayout()
+    right.addLayout(controls)
+    controls.addWidget(QLabel("Plot"))
+    w.result_plot_mode = ChoiceBox()
+    w.result_plot_mode.addItems(
+        ["Selected measurement curves", "Response vs concentration"]
+    )
+    controls.addWidget(w.result_plot_mode, 1)
+    controls.addWidget(
+        w.button(
+            "Update plot",
+            lambda: (
+                w.metric_plot()
+                if w.result_plot_mode.currentIndex()
+                else w.load_result()
+            ),
+            control=True,
+        )
+    )
+    actions_button = QPushButton("Actions…")
+    menu = QMenu(actions_button)
+    for title, action in (
+        ("Export loaded measurement curves (CSV)…", w.export_curve),
+        ("Export figure, data and metadata bundle…", w.export_bundle),
+        ("Use selected measurement settings in a new draft", w.reuse_method),
+        ("Open a standalone measurement session…", w.browse_sessions),
+        (
+            "Recompute derived metrics for completed measurements",
+            lambda: w.call(
+                "experiment",
+                "analyze_completed_measurements",
+                callback=lambda _: w.load_objectives(),
+            ),
+        ),
+    ):
+        menu.addAction(title).triggered.connect(action)
+    actions_button.setMenu(menu)
+    controls.addWidget(actions_button)
+    w.result_plot_hint = w.note(
+        right,
+        "Select one or more measurements. Their curves appear here; use Ctrl/Cmd-click for comparison.",
+    )
+    w.result_metric_choice = ChoiceBox()
+    w.result_metric_choice.setAccessibleName("Metric and substance to plot")
+    w.result_metric_choice.setToolTip(
+        "Select the calculated response and substance concentration to compare."
+    )
+    right.addWidget(w.result_metric_choice)
+    w.result_metric_choice.hide()
+    w.result_metric_choice.currentIndexChanged.connect(
+        lambda _: w.draw_selected_metric()
+    )
+
+    def change_plot(index):
+        w.result_metric_choice.setVisible(bool(index))
+        w.mark_peaks.setEnabled(not index)
+        w.result_plot_hint.setText(
+            "Select measurements, then choose a response and substance below."
+            if index
+            else "Select measurements to show their curves here."
+        )
+        if index:
+            w.metric_plot()
+        else:
+            w.load_result()
+
+    w.result_plot_mode.currentIndexChanged.connect(change_plot)
     w.saved_canvas = FigureCanvasQTAgg(Figure(figsize=(7, 4), tight_layout=True))
     w.saved_canvas.setMinimumHeight(190)
     w.saved_canvas.setSizePolicy(
@@ -87,40 +164,33 @@ def build_results(w):
     right.addWidget(w.saved_canvas, 1)
     w.mark_peaks = QCheckBox("Label current minimum and maximum")
     w.mark_peaks.toggled.connect(
-        lambda: w.show_comparison(w.loaded_curves) if w._last_measurement else None
-    )
-    right.addWidget(w.mark_peaks)
-    actions = QHBoxLayout()
-    right.addLayout(actions)
-    actions.addWidget(w.button("Compare selection", w.load_result, control=True))
-    actions.addWidget(w.button("Export CSV…", w.export_curve, control=True))
-    actions.addWidget(w.button("Export bundle…", w.export_bundle, control=True))
-    details = QWidget()
-    detail = QVBoxLayout(details)
-    tabs.addTab(details, "Conditions and analysis")
-    w.loaded_note = w.note(
-        detail,
-        "Select a measurement to view its curve. Multi-select rows to compare compatible measurements.",
-    )
-    w.objective_table, w.objective_model = table(
-        ["Objective", "Value", "Unit", "Standard error", "Analysis version"]
-    )
-    detail.addWidget(w.objective_table)
-    detail.addWidget(
-        w.button("Use measurement settings in new draft", w.reuse_method, control=True)
-    )
-    detail.addWidget(w.button("Metric vs concentration…", w.metric_plot, control=True))
-    detail.addWidget(
-        w.button(
-            "Reanalyze completed measurements",
-            lambda: w.call(
-                "experiment",
-                "analyze_completed_measurements",
-                callback=lambda _: w.refresh_results(),
-            ),
+        lambda: (
+            w.show_comparison(w.loaded_curves)
+            if w._last_measurement and not w.result_plot_mode.currentIndex()
+            else None
         )
     )
-    detail.addWidget(w.button("Standalone sessions…", w.browse_sessions, control=True))
-    detail.addStretch()
+    right.addWidget(w.mark_peaks)
+    detail_toggle = QCheckBox("Show selected conditions and calculated metrics")
+    right.addWidget(detail_toggle)
+    details = QWidget()
+    detail = QVBoxLayout(details)
+    detail.setContentsMargins(0, 0, 0, 0)
+    w.loaded_note = w.note(
+        detail, "Select a measurement to inspect its method and source file."
+    )
+    w.loaded_note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    w.objective_table, w.objective_model = table(
+        ["Calculated metric", "Value", "Unit", "Standard error", "Analysis version"]
+    )
+    w.objective_table.setMinimumHeight(100)
+    detail.addWidget(w.objective_table)
+    drawer = QScrollArea()
+    drawer.setWidgetResizable(True)
+    drawer.setWidget(details)
+    drawer.setMaximumHeight(210)
+    right.addWidget(drawer)
+    drawer.hide()
+    detail_toggle.toggled.connect(drawer.setVisible)
     w.metric_rows = []
     w.refresh_results()

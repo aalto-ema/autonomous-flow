@@ -1,0 +1,227 @@
+"""Behavioral regressions for editable simulation setup and responsive controls."""
+
+import json
+import os
+import tempfile
+import threading
+import time
+import unittest
+from dataclasses import asdict, replace
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from adapters.simulated import SimulatedSyringe, simulated_current, simulation_axis
+from config.runze_setup import RUNZE_PLUMBING
+from engine.process import EngineClient
+from engine.service import ExperimentEngine
+from palmsens.emstat4s import ChronoamperometrySettings, CyclicVoltammetrySettings
+from storage.experiment_repository import SourceStockComponentInput
+from ui.qt.connections import (
+    default_connections,
+    load_connections,
+    route_edges,
+    validate_connections,
+)
+from ui.qt.widgets import ChoiceBox
+from ui.qt.window import MainWindow
+
+
+class SimulationRefinementTests(unittest.TestCase):
+    def test_cv_vertices_polarity_concentration_and_scan_rate(self):
+        settings = CyclicVoltammetrySettings(-0.3, 0.4, -0.4, 0.01, 0.1, 1)
+        axis = simulation_axis(settings)
+        potentials = [x for x, _ in axis]
+        self.assertAlmostEqual(max(potentials), 0.4)
+        self.assertAlmostEqual(min(potentials), -0.4)
+        self.assertAlmostEqual(potentials[-1], -0.3)
+        solution = [("Demo", 0.001)]
+        currents = [
+            simulated_current(settings, x, direction, solution) for x, direction in axis
+        ]
+        self.assertGreater(max(currents), 5)
+        self.assertLess(min(currents), -5)
+        concentrated = [
+            simulated_current(settings, x, direction, [("Demo", 0.002)])
+            for x, direction in axis
+        ]
+        faster = [
+            simulated_current(
+                replace(settings, scan_rate_v_per_s=0.4), x, direction, solution
+            )
+            for x, direction in axis
+        ]
+        self.assertGreater(max(concentrated), max(currents) * 1.8)
+        self.assertGreater(max(faster), max(currents) * 1.8)
+
+    def test_ca_decay_potential_and_blank(self):
+        settings = ChronoamperometrySettings(0.1, 0.5, 5)
+
+        def current(t, solution=(("Demo", 0.001),), method=settings):
+            return simulated_current(method, t, 1, solution, time_s=t)
+
+        self.assertGreater(current(0.1), current(2) * 2)
+        self.assertLess(current(2, method=replace(settings, potential_v=-0.5)), 0)
+        self.assertLess(abs(current(2, solution=())), 0.02)
+        self.assertEqual(len(simulation_axis(settings)), 51)
+        self.assertEqual(simulation_axis(settings)[-1][0], 5)
+
+    def test_slow_transfer_stop_is_interruptible_and_reset_recovers(self):
+        with patch.dict(os.environ, AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S="9"):
+            pump = SimulatedSyringe()
+            errors = []
+
+            def transfer():
+                try:
+                    pump.move_plunger_to_position(100)
+                except RuntimeError as error:
+                    errors.append(error)
+
+            worker = threading.Thread(target=transfer)
+            worker.start()
+            pump.emergency_stop()
+            worker.join(1)
+            self.assertFalse(worker.is_alive())
+            self.assertTrue(errors)
+            pump.reset_syringe()
+            self.assertFalse(pump._stopped.is_set())
+
+    def test_connected_simulation_can_save_ports_hardware_cannot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            engine = ExperimentEngine(Path(directory), simulate=True)
+            try:
+                engine.runze.connect()
+                engine.emstat.connect()
+                payload = asdict(engine.plumbing)
+                payload["selector_ports"] = list(payload["selector_ports"]) + [
+                    dict(
+                        key="extra",
+                        label="Extra",
+                        number=1,
+                        source_kind="liquid",
+                        source_line_dead_volume_ml=0.2,
+                    )
+                ]
+                engine.simulation = False
+                with self.assertRaisesRegex(ValueError, "Disconnect both"):
+                    engine.configure_plumbing(payload)
+                engine.simulation = True
+                engine.configure_plumbing(payload)
+                self.assertFalse(engine.runze.connected)
+                self.assertFalse(engine.emstat.connected)
+            finally:
+                engine.close()
+            engine = ExperimentEngine(Path(directory), simulate=True)
+            try:
+                self.assertIn("extra", [p.key for p in engine.plumbing.liquid_sources])
+            finally:
+                engine.close()
+
+    def test_graph_routes_follow_edited_connections_in_both_directions(self):
+        edges = default_connections(RUNZE_PLUMBING)
+        nodes = {e[k] for e in edges for k in ("source", "target")}
+        mixing = next(
+            p.key
+            for p in RUNZE_PLUMBING.selector_ports
+            if p.destination_kind == "mixing_vessel"
+        )
+        forward = route_edges(edges, mixing, "waste")
+        self.assertEqual(len(forward), 3)
+        backward = route_edges(edges, "waste", mixing)
+        self.assertEqual(
+            backward, [(key, not direction) for key, direction in reversed(forward)]
+        )
+        self.assertEqual(route_edges(edges, "flow_cell", "emstat"), [])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            validate_connections(edges + edges[:1], nodes)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "connections.json"
+            edited = [e for e in edges if e["target"] != "waste"]
+            path.write_text(json.dumps({"nodes": list(nodes), "connections": edited}))
+            loaded = load_connections(path, RUNZE_PLUMBING, nodes)
+            self.assertEqual(route_edges(loaded, mixing, "waste"), [])
+
+
+class InterfaceRefinementTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def wait(self, predicate):
+        deadline = time.monotonic() + 10
+        while not predicate() and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertTrue(predicate())
+
+    def test_long_choices_have_readable_popup_and_tooltip(self):
+        box = ChoiceBox()
+        label = "Keep a constant percentage across every mixture in this batch"
+        box.addItem(label)
+        box.resize(190, 40)
+        box.show()
+        box.showPopup()
+        self.app.processEvents()
+        self.assertGreater(box.view().minimumWidth(), box.width())
+        self.assertEqual(box.toolTip(), label)
+        box.hidePopup()
+        box.close()
+
+    def test_new_source_appears_in_recipe_and_fast_reads_do_not_flash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            engine = ExperimentEngine(Path(directory), simulate=True)
+            payload = asdict(engine.plumbing)
+            payload["selector_ports"] = list(payload["selector_ports"]) + [
+                dict(
+                    key="extra",
+                    label="Extra",
+                    number=1,
+                    source_kind="liquid",
+                    source_line_dead_volume_ml=0.2,
+                )
+            ]
+            engine.configure_plumbing(payload)
+            substance = engine.repository.find_or_create_substance(
+                key="demo", label="Demo"
+            )
+            stock = engine.repository.create_source_stock(
+                components=[SourceStockComponentInput(substance, 0.01)]
+            )
+            engine.close()
+            client = EngineClient(directory, simulate=True)
+            window = MainWindow(client)
+            window.show()
+            try:
+                self.wait(
+                    lambda: window.configuration is not None and not window.pending
+                )
+                window.connect_simulated()
+                self.wait(lambda: not window.pending)
+                fields = window.source_widgets[1]
+                fields[0].setChecked(True)
+                fields[1].setCurrentIndex(fields[1].findData(stock))
+                window.save_sources()
+                self.wait(lambda: not window.pending)
+                self.assertIn(
+                    1,
+                    [entry.selector_port for entry in window.variable_stocks],
+                    window.message.text() + " | " + window.source_hint.text(),
+                )
+                self.assertEqual(window.queue.columnCount(), 2)
+                before = window.navigation.isVisible()
+                window.toggle_sidebar()
+                self.assertNotEqual(window.navigation.isVisible(), before)
+                window.toggle_sidebar()
+                window.run("quick-read", lambda: None)
+                self.assertFalse(window.activity.isVisible())
+                self.wait(lambda: "quick-read" not in window.pending)
+                QTest.qWait(500)
+                self.assertFalse(window.activity.isVisible())
+            finally:
+                window.timer.stop()
+                window._closed_ready = True
+                window.close()
+                client.close()
