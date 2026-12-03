@@ -21,7 +21,7 @@ ASSETS = Path(__file__).parent / "assets" / "protocol"
 
 
 def icon(action):
-    return QIcon(str(ASSETS / (action + ".svg")))
+    return QIcon(str(ASSETS / ((action if action in ACTIONS else "wait") + ".svg")))
 
 
 class ProtocolView(QWidget):
@@ -129,7 +129,7 @@ class ProtocolView(QWidget):
             current = next(
                 (s for s in reversed(steps) if s.status == "running"), steps[-1]
             )
-            self.show_current(current)
+            self.show_current(current if self.live else steps[0])
             if active:
                 self.tree.scrollToItem(active)
             elif self.live:

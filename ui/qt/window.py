@@ -5,7 +5,7 @@ from typing import cast
 from matplotlib.backends.backend_qt import NavigationToolbar2QT
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PySide6.QtCore import QSettings, QSortFilterProxyModel, Qt, QTimer
+from PySide6.QtCore import QSettings, QSortFilterProxyModel, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -204,7 +204,7 @@ class MainWindow(QMainWindow):
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QScrollArea.Shape.NoFrame)
             scroll.setWidget(content)
-            self.pages.addWidget(scroll)
+            self.pages.addWidget(content if len(self.layouts) - 1 in (1, 3, 4) else scroll)
         self.navigation.currentRowChanged.connect(
             lambda row: self.pages.setCurrentIndex(self.navigation.item(row).data(Qt.ItemDataRole.UserRole))
         )
@@ -315,6 +315,8 @@ class MainWindow(QMainWindow):
         self.update_activity()
         self.callbacks[key] = callback
         self.tasks.run(key, fn)
+        if hasattr(self, "start"):
+            self.update_buttons()
 
     def update_activity(self):
         names = {
@@ -385,6 +387,7 @@ class MainWindow(QMainWindow):
                 )
         if key.startswith("command-"):
             self.poll()
+        self.update_buttons()
 
     def go(self, index):
         for row in range(self.navigation.count()):
@@ -891,6 +894,9 @@ class MainWindow(QMainWindow):
         )
         self.preview.setMinimumHeight(120)
         layout.addWidget(self.preview)
+        details = QCheckBox("Show pump steps, strokes and rounding")
+        details.toggled.connect(lambda visible: [self.preview.setColumnHidden(col, not visible) for col in (4, 5, 6)])
+        layout.addWidget(details)
         self.plan_summary = self.note(
             layout, "Review a plan to see exact step rounding and total liquid usage."
         )
@@ -1349,6 +1355,8 @@ class MainWindow(QMainWindow):
                 )
         self.preview_model.replace(rows)
         self.preview.resizeColumnsToContents()
+        for col in (4, 5, 6):
+            self.preview.setColumnHidden(col, True)
         self.plan_summary.setText(
             f"{len(plans)} experiment(s), {sum(p.total_mixture_volume_ml for p in plans):.3f} mL requested mixture total. Commanded volumes are nominal step conversions; delivery requires physical calibration. Priming and cleanup use additional liquid."
         )
@@ -1374,13 +1382,17 @@ class MainWindow(QMainWindow):
     def _live(self):
         layout = self.layouts[3]
         self.live_status = self.note(layout, "No measurement yet.")
-        self.apparatus = ApparatusView(self.plumbing)
+        self.apparatus = ApparatusView(self.plumbing, layout_path=self.client.root / "apparatus-layout.json")
+        apparatus_toggle = QCheckBox("Show apparatus")
+        apparatus_toggle.setChecked(True)
+        apparatus_toggle.toggled.connect(self.apparatus.setVisible)
+        layout.addWidget(apparatus_toggle)
         layout.addWidget(self.apparatus)
         self.queue_progress = QProgressBar()
         self.queue_progress.hide()
         layout.addWidget(self.queue_progress)
         tabs = QTabWidget()
-        layout.addWidget(tabs)
+        layout.addWidget(tabs, 1)
         chart = QWidget()
         chart_layout = QVBoxLayout(chart)
         tabs.addTab(chart, "Measurement curve")
@@ -1392,7 +1404,11 @@ class MainWindow(QMainWindow):
         self.figure = Figure(figsize=(8, 4), tight_layout=True)
         self.canvas = FigureCanvasQTAgg(self.figure)
         self.axes = self.figure.add_subplot(111)
-        chart_layout.addWidget(NavigationToolbar2QT(self.canvas, self))
+        toolbar = NavigationToolbar2QT(self.canvas, self)
+        toolbar.setIconSize(QSize(18, 18))
+        chart_layout.addWidget(toolbar)
+        self.canvas.setMinimumHeight(160)
+        self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         chart_layout.addWidget(self.canvas, 1)
         chart_layout.addWidget(
             self.button("Export live curve as CSV…", self.export_live, control=True)
@@ -1406,7 +1422,7 @@ class MainWindow(QMainWindow):
         self.event_log = QPlainTextEdit()
         self.event_log.document().setMaximumBlockCount(500)
         self.event_log.setReadOnly(True)
-        self.event_log.setMaximumHeight(180)
+        self.event_log.setMinimumHeight(100)
         log_layout.addWidget(self.event_log)
 
     def draw_series(
@@ -2284,12 +2300,16 @@ class MainWindow(QMainWindow):
             return
         s = self.snapshot
         e = s.experiment
+        pending_command = any(k.startswith("command-") or k in {"estimate-plan", "switch-workspace"} for k in self.pending)
         for b in self.action_buttons:
-            b.setEnabled(not s.busy)
-        self.pause.setEnabled(s.busy)
+            b.setEnabled(not s.busy and not pending_command)
+        self.pause.setEnabled(s.busy and e.manual_play_state != "pause_requested")
+        self.pause.setText("Pause requested" if e.manual_play_state == "pause_requested" else "Pause")
+        self.pause.setToolTip("Finish the current stage, then preserve the queue for resuming.")
         self.stop.setEnabled(s.busy or s.runze_connected or s.emstat_connected)
         self.start.setEnabled(
             bool(self.plans)
+            and not pending_command
             and not self.dirty
             and not s.busy
             and s.runze_connected
@@ -2299,7 +2319,7 @@ class MainWindow(QMainWindow):
         self.resume.setEnabled(not s.busy and e.manual_play_state == "paused")
         self.discard.setEnabled(not s.busy and e.manual_play_state == "paused")
         self.plan_button.setEnabled(
-            not s.busy and not self.dirty and s.runze_connected and s.emstat_connected
+            not s.busy and not pending_command and not self.dirty and s.runze_connected and s.emstat_connected
         )
 
     def stop_instruments(self):

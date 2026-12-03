@@ -1,5 +1,8 @@
 """Read-only plumbing diagram driven by engine snapshots."""
 
+import json
+import math
+
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
@@ -9,9 +12,13 @@ from ui.qt.protocol_view import icon
 
 
 class PlumbingDrawing(QWidget):
-    def __init__(self, plumbing=RUNZE_PLUMBING):
+    def __init__(self, plumbing=RUNZE_PLUMBING, *, layout_path=None, editable=False):
         super().__init__()
-        self.setMinimumHeight(174)
+        self.layout_path = layout_path
+        self.editable = editable
+        self.dragging = None
+        self.layout_stamp = None
+        self.setMinimumHeight(150)
         self.setMaximumHeight(210)
         self.setAccessibleName("Runze plumbing and EmStat electrodes")
         self.paths = {}
@@ -62,12 +69,64 @@ class PlumbingDrawing(QWidget):
                 "test_liquid_2": "prime",
             }.items()
         }
+        self.reload_layout()
         self.active = set()
         self.moving = {}
         self.phase = 0
         self.clock = QTimer(self)
         self.clock.setInterval(90)
         self.clock.timeout.connect(self.advance)
+
+    def reload_layout(self):
+        if self.layout_path and self.layout_path.exists():
+            stamp = self.layout_path.stat().st_mtime_ns
+            if stamp == self.layout_stamp:
+                return
+            try:
+                positions = json.loads(self.layout_path.read_text())
+                for key, point in positions.items():
+                    if key in self.nodes and len(point) == 2 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in point):
+                        self.nodes[key] = (max(90, min(860, point[0])), max(20, min(170, point[1])), self.nodes[key][2])
+                self.layout_stamp = stamp
+            except (ValueError, TypeError, OSError):
+                pass
+        self.rebuild_paths()
+
+    def rebuild_paths(self):
+        selector = self.nodes["selector"][:2]
+        for key in self.nodes:
+            if key not in {"selector", "pump", "emstat"}:
+                self.paths[key] = [self.nodes[key][:2], selector]
+        self.paths["pump"] = [self.nodes["pump"][:2], selector]
+        self.paths["emstat"] = [self.nodes["flow_cell"][:2], self.nodes["emstat"][:2]]
+        self.paths["outlet"] = [self.nodes["pump"][:2], self.nodes["waste"][:2]]
+
+    def diagram_point(self, event):
+        scale = min(self.width() / 950, self.height() / 190)
+        return ((event.position().x() - (self.width()-950*scale)/2)/scale,
+                (event.position().y() - (self.height()-190*scale)/2)/scale)
+
+    def mousePressEvent(self, event):
+        if not self.editable:
+            return super().mousePressEvent(event)
+        x, y = self.diagram_point(event)
+        self.dragging = next((key for key, (a, b, _) in self.nodes.items() if abs(a-x)<80 and abs(b-y)<18), None)
+
+    def mouseMoveEvent(self, event):
+        if self.dragging:
+            x, y = self.diagram_point(event)
+            self.nodes[self.dragging] = (max(90, min(860, x)), max(20, min(170, y)), self.nodes[self.dragging][2])
+            self.rebuild_paths(); self.update()
+
+    def mouseReleaseEvent(self, event):
+        if self.dragging and self.layout_path:
+            try:
+                temp = self.layout_path.with_suffix(".tmp")
+                temp.write_text(json.dumps({key: value[:2] for key, value in self.nodes.items()}))
+                temp.replace(self.layout_path)
+            except OSError:
+                self.setToolTip("Could not save diagram positions. Physical routing is unchanged.")
+        self.dragging = None
 
     def advance(self):
         self.phase = (self.phase + 0.07) % 1
@@ -88,6 +147,8 @@ class PlumbingDrawing(QWidget):
                     3 if highlighted else 1.6,
                 )
             )
+            if key == "emstat":
+                pen = p.pen(); pen.setStyle(Qt.PenStyle.DashLine); p.setPen(pen)
             for a, b in zip(points, points[1:]):
                 p.drawLine(QPointF(*a), QPointF(*b))
             if key in self.moving:
@@ -118,12 +179,12 @@ class PlumbingDrawing(QWidget):
 
 
 class ApparatusView(QWidget):
-    def __init__(self, plumbing=RUNZE_PLUMBING):
+    def __init__(self, plumbing=RUNZE_PLUMBING, *, layout_path=None, editable=False):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.plumbing = plumbing
-        self.diagram = PlumbingDrawing(plumbing)
+        self.diagram = PlumbingDrawing(plumbing, layout_path=layout_path, editable=editable)
         self.caption = QLabel("Waiting for instrument status…")
         self.caption.setTextFormat(Qt.TextFormat.PlainText)
         self.caption.setWordWrap(True)
@@ -141,6 +202,7 @@ class ApparatusView(QWidget):
         )
 
     def show_snapshot(self, s):
+        self.diagram.reload_layout()
         running = [step for step in s.protocol_steps if step.status == "running"]
         step = running[-1] if running else next(iter(s.protocol_steps[-1:]), None)
         active = set()
@@ -214,6 +276,8 @@ class ApparatusView(QWidget):
         else:
             self.diagram.clock.stop()
         self.diagram.update()
+        if not running and not s.busy and step and step.status == "completed":
+            caption = "Idle · last operation completed. No liquid movement commanded."
         self.caption.setText(caption)
 
     def hideEvent(self, event):
