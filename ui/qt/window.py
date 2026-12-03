@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QSpinBox,
     QStackedWidget,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -48,7 +49,7 @@ from storage.experiment_repository import (
     SourceStockComponentInput,
 )
 from ui.qt.plot_data import display_points
-from ui.qt.protocol_view import ProtocolLegend, ProtocolView
+from ui.qt.protocol_view import ProtocolLegend, ProtocolView, icon
 from ui.qt.widgets import MethodEditor, Tasks, integer, number, table
 
 STYLE = """
@@ -174,6 +175,20 @@ class MainWindow(QMainWindow):
         outer.addWidget(split, 1)
         self.navigation = QListWidget()
         self.navigation.addItems(self.page_names)
+        for row, symbol in enumerate(
+            (
+                "complete",
+                "select",
+                "prepare",
+                "measure",
+                "flow",
+                "rinse_cell",
+                "aspirate",
+                "wait",
+            )
+        ):
+            self.navigation.item(row).setIcon(icon(symbol))
+        self.navigation.setAccessibleName("Workspace navigation")
         self.navigation.setMaximumWidth(240)
         self.navigation.setMinimumWidth(195)
         split.addWidget(self.navigation)
@@ -341,56 +356,21 @@ class MainWindow(QMainWindow):
 
     def _overview(self):
         layout = self.layouts[0]
-        self.note(
-            layout,
-            "Follow these steps for your first experiment. The engine checks each action and saves progress as it runs.",
-        )
-        grid = QGridLayout()
-        layout.addLayout(grid)
-        for index, (title, text, page) in enumerate(
-            [
-                (
-                    "1  Connect and identify sources",
-                    "Choose the pump serial port, connect the measurement instrument, and assign your stock solutions.",
-                    1,
-                ),
-                (
-                    "2  Build and review a recipe",
-                    "Set a measurement method and compositions. Review the rounded volumes before starting.",
-                    2,
-                ),
-                (
-                    "3  Run and monitor",
-                    "Run the queue or use individual stage controls. View live curves and pause at a stage boundary.",
-                    3,
-                ),
-                (
-                    "4  Inspect and maintain",
-                    "Compare saved results, reuse a protocol, and follow the ordered cleaning and recovery steps.",
-                    4,
-                ),
-            ]
-        ):
-            box = QGroupBox(title)
-            inside = QVBoxLayout(box)
-            self.note(inside, text)
-            inside.addWidget(
-                self.button(
-                    "Open " + self.page_names[page].lower(),
-                    lambda checked=False, p=page: self.go(p),
-                    control=True,
-                )
-            )
-            grid.addWidget(box, index // 2, index % 2)
-        self.next_step = QLabel("Next: connect instruments.")
+        workspace = self.group("Workspace status", layout)
+        self.next_step = QLabel("Checking instrument connections…")
         self.next_step.setWordWrap(True)
-        self.next_step.setStyleSheet(
-            "font-size:18px;padding:18px;background:#e5efff;border-radius:8px;"
+        workspace.addWidget(self.next_step)
+        self.continue_button = self.button(
+            "Set up instruments",
+            lambda: self.go(self.next_page_index),
+            primary=True,
+            control=True,
         )
-        layout.addWidget(self.next_step)
+        self.next_page_index = 1
+        workspace.addWidget(self.continue_button)
         self.state_details = QLabel()
         self.state_details.setWordWrap(True)
-        layout.addWidget(self.state_details)
+        workspace.addWidget(self.state_details)
         layout.addStretch()
 
     def _sources(self):
@@ -1334,14 +1314,22 @@ class MainWindow(QMainWindow):
         self.queue_progress = QProgressBar()
         self.queue_progress.hide()
         layout.addWidget(self.queue_progress)
+        tabs = QTabWidget()
+        layout.addWidget(tabs)
+        chart = QWidget()
+        chart_layout = QVBoxLayout(chart)
+        tabs.addTab(chart, "Measurement curve")
         self.protocol_live = ProtocolView(live=True)
-        layout.addWidget(self.protocol_live)
+        tabs.addTab(self.protocol_live, "Protocol history")
+        log = QWidget()
+        log_layout = QVBoxLayout(log)
+        tabs.addTab(log, "Event log")
         self.figure = Figure(figsize=(8, 4), tight_layout=True)
         self.canvas = FigureCanvasQTAgg(self.figure)
         self.axes = self.figure.add_subplot(111)
-        layout.addWidget(NavigationToolbar2QT(self.canvas, self))
-        layout.addWidget(self.canvas, 1)
-        layout.addWidget(
+        chart_layout.addWidget(NavigationToolbar2QT(self.canvas, self))
+        chart_layout.addWidget(self.canvas, 1)
+        chart_layout.addWidget(
             self.button("Export live curve as CSV…", self.export_live, control=True)
         )
         self.event_filter = QComboBox()
@@ -1349,12 +1337,12 @@ class MainWindow(QMainWindow):
         self.event_filter.addItems(["All events", "Failures and stops"])
         self.event_filter.currentIndexChanged.connect(self.filter_events)
         self.event_history = []
-        layout.addWidget(self.event_filter)
+        log_layout.addWidget(self.event_filter)
         self.event_log = QPlainTextEdit()
         self.event_log.document().setMaximumBlockCount(500)
         self.event_log.setReadOnly(True)
         self.event_log.setMaximumHeight(180)
-        layout.addWidget(self.event_log)
+        log_layout.addWidget(self.event_log)
 
     def draw_series(
         self, series, kind="chronoamperometry", *, update=False, saved=False
@@ -2112,13 +2100,37 @@ class MainWindow(QMainWindow):
         self.state_details.setText(
             f"Pump: {'connected' if s.runze_connected else 'disconnected'} • Measurement: {'connected' if s.emstat_connected else 'disconnected'}\nWorkflow: {e.workflow_phase} • Queue: {e.manual_play_state} • Stage: {e.manual_play_next_stage or 'none'}"
         )
-        self.next_step.setText(
-            "Recovery required: open Maintenance and recovery."
-            if e.workflow_phase == "recovery_required"
-            else "Connect both instruments and configure your sources."
-            if not (s.runze_connected and s.emstat_connected)
-            else "Review an experiment plan, then start the queue."
-        )
+        if e.workflow_phase == "recovery_required":
+            page, action, hint = (
+                5,
+                "Inspect recovery",
+                "Check the instruments and liquid state before continuing.",
+            )
+        elif s.busy or e.manual_play_state == "paused":
+            page, action, hint = (
+                (2, "Review paused queue", "Resume the queue when ready.")
+                if e.manual_play_state == "paused"
+                else (
+                    3,
+                    "Watch experiment",
+                    "Follow instrument commands and the live measurement.",
+                )
+            )
+        elif not (s.runze_connected and s.emstat_connected):
+            page, action, hint = (
+                1,
+                "Set up instruments",
+                "Connect the pump and EmStat and check the source assignments.",
+            )
+        else:
+            page, action, hint = (
+                2,
+                "Plan an experiment",
+                "Choose a measurement and review the liquid delivery plan.",
+            )
+        self.next_page_index = page
+        self.continue_button.setText(action)
+        self.next_step.setText(hint)
         self.recovery_note.setText(
             f"Workflow: {e.workflow_phase}. Source maintenance: {e.line_maintenance_phase}. "
             + (e.error_message or s.error or "")
