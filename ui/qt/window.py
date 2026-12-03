@@ -213,6 +213,18 @@ class MainWindow(QMainWindow):
             self.pages.addWidget(scroll)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.navigation.setCurrentRow(0)
+        self.activity = QWidget()
+        activity_row = QHBoxLayout(self.activity)
+        self.activity_meter = QProgressBar()
+        self.activity_meter.setRange(0, 0)
+        self.activity_meter.setTextVisible(False)
+        self.activity_meter.setFixedWidth(85)
+        self.activity_label = QLabel()
+        self.activity_label.setWordWrap(True)
+        activity_row.addWidget(self.activity_meter)
+        activity_row.addWidget(self.activity_label, 1)
+        outer.addWidget(self.activity)
+        self.activity.hide()
         self._overview()
         self._sources()
         self._experiments()
@@ -227,7 +239,13 @@ class MainWindow(QMainWindow):
         outer.addWidget(self.message)
         refresh = QAction("Refresh status", self)
         refresh.setShortcut(QKeySequence("Ctrl+R"))
-        refresh.triggered.connect(self.poll)
+        refresh.triggered.connect(
+            lambda: self.run(
+                "refresh-status",
+                lambda: self.client.engine.snapshot(),
+                self.show_snapshot,
+            )
+        )
         self.addAction(refresh)
         theme = self.menuBar().addMenu("View")
         dark = QAction("Dark appearance", self)
@@ -311,8 +329,38 @@ class MainWindow(QMainWindow):
         if key in self.pending:
             return
         self.pending.add(key)
+        self.update_activity()
         self.callbacks[key] = callback
         self.tasks.run(key, fn)
+
+    def update_activity(self):
+        names = {
+            "estimate-plan": "Estimating liquid delivery",
+            "command-plan": "Checking recipes",
+            "results": "Loading saved results",
+            "sources": "Reading source assignments",
+            "proposal": "Computing recipe suggestion",
+            "close": "Closing workspace",
+            "command-run_queue": "Running experiment queue",
+            "command-abort": "Stopping instruments",
+            "reconnect": "Reconnecting to engine",
+            "load-result": "Loading measurement data",
+            "refresh-status": "Reading instrument status",
+        }
+        active = sorted(self.pending - {"snapshot", "events", "live-points"})
+        self.activity_label.setText(
+            " · ".join(
+                names.get(
+                    k,
+                    k.removeprefix("command-")
+                    .replace("_", " ")
+                    .replace("-", " ")
+                    .capitalize(),
+                )
+                for k in active
+            )
+        )
+        self.activity.setVisible(bool(active))
 
     def call(self, target, name, kwargs=None, callback=None):
         self.message.setText(name.replace("_", " ").capitalize() + "…")
@@ -326,6 +374,7 @@ class MainWindow(QMainWindow):
 
     def _finished(self, key, value, error):
         self.pending.discard(key)
+        self.update_activity()
         callback = self.callbacks.pop(key, None)
         if error is not None:
             if key in {"snapshot", "reconnect"}:
