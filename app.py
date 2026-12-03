@@ -42,24 +42,6 @@ def main():
 
     application = QApplication.instance() or QApplication([])
     application.setApplicationName("Autonomous Flow")
-    if not (options.simulate or options.hardware or options.data_dir):
-        choice = QMessageBox()
-        choice.setWindowTitle("Autonomous Flow")
-        choice.setText("Choose a workspace")
-        choice.setInformativeText(
-            "Explore the full application with generated data, or open the workspace for your laboratory instruments."
-        )
-        sim = choice.addButton("Open simulation", QMessageBox.ButtonRole.AcceptRole)
-        hardware = choice.addButton(
-            "Instrument control", QMessageBox.ButtonRole.ActionRole
-        )
-        choice.addButton(QMessageBox.StandardButton.Cancel)
-        choice.setDefaultButton(sim)
-        choice.exec()
-        if choice.clickedButton() not in (sim, hardware):
-            return
-        options.simulate = choice.clickedButton() == sim
-        root = base / ("simulation" if options.simulate else ".")
     if options.simulate:
         import os
 

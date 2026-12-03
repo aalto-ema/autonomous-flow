@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSplitter,
     QSpinBox,
+    QSizePolicy,
     QStackedWidget,
     QTabWidget,
     QTableWidget,
@@ -90,6 +91,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, client):
         super().__init__()
+        self.replacement = None
         self.client = client
         self._closed_ready = False
         self.setWindowTitle("Autonomous Flow — laboratory workspace")
@@ -143,6 +145,12 @@ class MainWindow(QMainWindow):
             "color:#9c6500;" if client.info["simulation"] else "color:#235fba;"
         )
         bar.addWidget(self.mode)
+        self.mode_switch = self.button(
+            "Switch to instruments" if client.info["simulation"] else "Try simulation",
+            self.switch_mode,
+            control=True,
+        )
+        bar.addWidget(self.mode_switch)
         bar.addStretch()
         self.status = QLabel("Starting engine…")
         bar.addWidget(self.status)
@@ -305,6 +313,7 @@ class MainWindow(QMainWindow):
 
     def button(self, text, action, *, primary=False, control=False):
         b = QPushButton(text)
+        b.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         b.clicked.connect(action)
         b.setProperty("primary", primary)
         b.setAccessibleName(text)
@@ -373,6 +382,8 @@ class MainWindow(QMainWindow):
         )
 
     def _finished(self, key, value, error):
+        if key == "switch-workspace" and error is not None:
+            self.timer.start()
         self.pending.discard(key)
         self.update_activity()
         callback = self.callbacks.pop(key, None)
@@ -427,6 +438,40 @@ class MainWindow(QMainWindow):
         self.state_details.setWordWrap(True)
         workspace.addWidget(self.state_details)
         layout.addStretch()
+
+    def switch_mode(self):
+        if (
+            self.pending - {"snapshot", "events", "live-points"}
+            or self.snapshot
+            and self.snapshot.busy
+        ):
+            self.message.setText(
+                "Finish or stop the current operation before switching workspace."
+            )
+            return
+        from engine.process import EngineClient
+
+        client = self.client
+        simulate = not client.info["simulation"]
+        base = (
+            client.root.parent
+            if client.info["simulation"] and client.root.name == "simulation"
+            else client.root
+        )
+        root = base / "simulation" if simulate else base
+        self.timer.stop()
+
+        def switch():
+            client.close()
+            return EngineClient(root, simulate=simulate)
+
+        def ready(new_client):
+            self.replacement = MainWindow(new_client)
+            self.replacement.show()
+            self._closed_ready = True
+            self.close()
+
+        self.run("switch-workspace", switch, ready)
 
     def connect_simulated(self):
         client = self.client
@@ -503,15 +548,16 @@ class MainWindow(QMainWindow):
             box,
             "Enable each source you intend to use. Assign its recorded stock, then choose a variable or fixed fraction. Confirm line condition only after checking the apparatus.",
         )
-        self.sources = QTableWidget(0, 6)
+        self.sources = QTableWidget(0, 7)
         self.sources.setHorizontalHeaderLabels(
             [
                 "Source / port",
                 "Use",
                 "Stock solution",
-                "Recipe policy",
-                "Fixed fraction",
-                "Line condition",
+                "Composition",
+                "Fixed share (0–1)",
+                "Tube contents",
+                "Usable volume (mL)",
             ]
         )
         self.sources.horizontalHeader().setSectionResizeMode(
@@ -530,9 +576,7 @@ class MainWindow(QMainWindow):
         )
         row.addStretch()
         self.source_hint = self.note(box, "Save assignments before building a plan.")
-        layout.addWidget(
-            self.button("Set bottle volume available for recipes…", self.set_allowance)
-        )
+
         layout.addWidget(
             self.button("Next: plan experiments", lambda: self.go(2), control=True)
         )
@@ -567,12 +611,13 @@ class MainWindow(QMainWindow):
                 self.client.repository.list_source_stocks(),
                 self.client.repository.list_substances(),
                 self.client.experiment.snapshot,
+                self.client.repository.current_recipe_allowances(),
             )
 
         self.run("sources", fetch, self.show_sources)
 
     def show_sources(self, data):
-        config, stocks, substances, snapshot = data
+        config, stocks, substances, snapshot, allowances = data
         changed_revision = (
             self.configuration is not None
             and self.configuration.revision != config.revision
@@ -607,7 +652,14 @@ class MainWindow(QMainWindow):
                 stock.setEnabled(False)
             self.sources.setCellWidget(row, 2, stock)
             policy = QComboBox()
-            policy.addItems(["Balance" if p.key == "water" else "Variable", "Fixed"])
+            policy.addItems(
+                [
+                    "Fill remaining volume"
+                    if p.key == "water"
+                    else "Set in each recipe",
+                    "Same share in every recipe",
+                ]
+            )
             policy.setCurrentIndex(entry.locked_fraction is not None)
             self.sources.setCellWidget(row, 3, policy)
             fraction = number(entry.locked_fraction or 0, 0, 1, 6)
@@ -620,6 +672,32 @@ class MainWindow(QMainWindow):
                 control=True,
             )
             self.sources.setCellWidget(row, 5, condition)
+            volume = number(0, 0, 100000, 2, " mL")
+            volume.setSpecialValueText("0 mL")
+            volume.setValue(allowances.get(entry.source_stock_id, 0))
+            volume.setProperty("edited", False)
+            volume.valueChanged.connect(
+                lambda _, w=volume: w.setProperty("edited", True)
+            )
+            volume.setToolTip(
+                "Volume available for recipes after reserving priming and cleaning liquid. Press Enter or leave this field to save."
+            )
+
+            def save_volume(w=volume, stock_id=entry.source_stock_id):
+                if w.property("edited"):
+                    w.setProperty("edited", False)
+                    self.call(
+                        "repository",
+                        "record_recipe_allowance",
+                        {"stock_id": stock_id, "volume_ml": w.value()},
+                    )
+
+            volume.editingFinished.connect(save_volume)
+            volume.setEnabled(
+                entry.enabled
+                and (entry.source_stock_id is not None or p.key == "water")
+            )
+            self.sources.setCellWidget(row, 6, volume)
             policy.currentIndexChanged.connect(
                 lambda i, w=fraction: w.setEnabled(i == 1)
             )
@@ -902,6 +980,10 @@ class MainWindow(QMainWindow):
         self.count.valueChanged.connect(self.protocol_controls)
         self.protocol_controls()
         group = self.group("2. Experiment queue", layout)
+        self.note(
+            group,
+            "Each row prepares one mixture and runs the measurement settings above. Add rows only to compare compositions or repeat a mixture. Measurements per mixture controls repeated measurements on the same preparation.",
+        )
         self.queue = QTableWidget(0, 1)
         self.queue.setHorizontalHeaderLabels(["Experiment name"])
         self.queue.horizontalHeader().setSectionResizeMode(
@@ -1107,7 +1189,13 @@ class MainWindow(QMainWindow):
     def add_queue(self):
         row = self.queue.rowCount()
         self.queue.insertRow(row)
-        self.queue.setItem(row, 0, QTableWidgetItem(f"Experiment {row + 1}"))
+        self.queue.setItem(
+            row,
+            0,
+            QTableWidgetItem(
+                f"{self.method.kind.currentText()} · {self.workflow.currentText()} · sample {row + 1}"
+            ),
+        )
         self.fill_queue(row)
         self.invalidate_plan()
 
