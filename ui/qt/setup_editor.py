@@ -1,19 +1,21 @@
 """Edit physical selector assignments as a validated workspace profile."""
 
 from dataclasses import asdict
+
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
-    QVBoxLayout,
-    QTableWidget,
-    QTableWidgetItem,
     QDialogButtonBox,
+    QDoubleSpinBox,
+    QHeaderView,
     QLabel,
     QLineEdit,
-    QDoubleSpinBox,
-    QComboBox,
-    QHeaderView,
     QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
 )
+
 from config.plumbing_profile import parse_plumbing
 
 
@@ -80,10 +82,13 @@ class SetupEditor(QDialog):
             for col, w in enumerate((role, name, volume), 1):
                 self.table.setCellWidget(row, col, w)
             self.rows.append((role, name, volume, port))
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
         self.table.setColumnWidth(0, 50)
         self.table.verticalHeader().hide()
         add = QPushButton("Add source on next free port")
+
         def add_source():
             for row, (role, label, volume, _) in enumerate(self.rows):
                 if role.currentText() == "Unused":
@@ -92,7 +97,10 @@ class SetupEditor(QDialog):
                     self.table.setCurrentCell(row, 2)
                     label.setFocus()
                     return
-            self.error.setText("All 10 ports are assigned. Free a compatible port first.")
+            self.error.setText(
+                "All 10 ports are assigned. Free a compatible port first."
+            )
+
         add.clicked.connect(add_source)
         layout.addWidget(add)
         layout.addWidget(self.table)

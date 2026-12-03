@@ -1325,7 +1325,10 @@ class ExperimentRepository:
     def clear_recipe_allowance(self, *, stock_id: int | None):
         """Explicitly stop tracking a stock; zero continues to mean no volume."""
         with self._connection() as c, c:
-            c.execute("DELETE FROM recipe_stock_allowance WHERE stock_key = ?", (stock_id or 0,))
+            c.execute(
+                "DELETE FROM recipe_stock_allowance WHERE stock_key = ?",
+                (stock_id or 0,),
+            )
 
     def current_recipe_allowances(self):
         with self._connection() as c:

@@ -1,11 +1,12 @@
 """Guided desktop workspace. All instrument actions go through the engine."""
 
-from typing import cast
+from typing import Any, cast
 
+from matplotlib.axes import Axes
 from matplotlib.backends.backend_qt import NavigationToolbar2QT
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PySide6.QtCore import QSettings, QSortFilterProxyModel, QSize, Qt, QTimer
+from PySide6.QtCore import QSettings, QSize, QSortFilterProxyModel, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -29,13 +30,14 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
-    QSplitter,
-    QSpinBox,
     QSizePolicy,
+    QSpinBox,
+    QSplitter,
     QStackedWidget,
-    QTabWidget,
+    QTableView,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -52,12 +54,34 @@ from storage.experiment_repository import (
 from ui.qt.apparatus import ApparatusView
 from ui.qt.plot_data import display_points
 from ui.qt.protocol_view import ProtocolLegend, ProtocolView, icon
-from ui.qt.widgets import MethodEditor, Tasks, integer, number, table, FractionInput
-
 from ui.qt.theme import STYLE, stylesheet
+from ui.qt.widgets import (
+    FractionInput,
+    MethodEditor,
+    RowsModel,
+    Tasks,
+    integer,
+    number,
+    table,
+)
 
 
 class MainWindow(QMainWindow):
+    # Constructed by the setup/results page builders.
+    port: QComboBox
+    source_hint: QLabel
+    search: QLineEdit
+    prev_page: QPushButton
+    next_page: QPushButton
+    result_table: QTableView
+    result_model: RowsModel
+    objective_model: RowsModel
+    results_filter: QSortFilterProxyModel
+    saved_canvas: FigureCanvasQTAgg
+    saved_axes: Axes
+    mark_peaks: QCheckBox
+    loaded_note: QLabel
+
     page_names = [
         "Overview",
         "Setup",
@@ -117,11 +141,7 @@ class MainWindow(QMainWindow):
         title = QLabel("AUTONOMOUS FLOW")
         title.setStyleSheet("font-weight:700; font-size:18px; letter-spacing:1px;")
         bar.addWidget(title)
-        self.mode = QLabel(
-            "SIMULATION"
-            if client.info["simulation"]
-            else "INSTRUMENTS"
-        )
+        self.mode = QLabel("SIMULATION" if client.info["simulation"] else "INSTRUMENTS")
         self.mode.setStyleSheet(
             "color:#9c6500;" if client.info["simulation"] else "color:#235fba;"
         )
@@ -136,9 +156,7 @@ class MainWindow(QMainWindow):
         self.status = QLabel("Starting engine…")
         self.status.setWordWrap(True)
         self.pause = self.button(
-            "Pause",
-            lambda: self.call("engine", "request_pause"),
-            control=True,
+            "Pause", lambda: self.call("engine", "request_pause"), control=True
         )
         bar.addWidget(self.pause)
         self.stop = self.button("Stop instruments", self.stop_instruments, control=True)
@@ -168,7 +186,9 @@ class MainWindow(QMainWindow):
         self.navigation = QListWidget()
         for page in (0, 2, 3, 4, 1, 5, 6, 7):
             self.navigation.addItem(self.page_names[page])
-            self.navigation.item(self.navigation.count() - 1).setData(Qt.ItemDataRole.UserRole, page)
+            self.navigation.item(self.navigation.count() - 1).setData(
+                Qt.ItemDataRole.UserRole, page
+            )
         for row, symbol in enumerate(
             (
                 "complete",
@@ -204,9 +224,13 @@ class MainWindow(QMainWindow):
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QScrollArea.Shape.NoFrame)
             scroll.setWidget(content)
-            self.pages.addWidget(content if len(self.layouts) - 1 in (1, 3, 4) else scroll)
+            self.pages.addWidget(
+                content if len(self.layouts) - 1 in (1, 3, 4) else scroll
+            )
         self.navigation.currentRowChanged.connect(
-            lambda row: self.pages.setCurrentIndex(self.navigation.item(row).data(Qt.ItemDataRole.UserRole))
+            lambda row: self.pages.setCurrentIndex(
+                self.navigation.item(row).data(Qt.ItemDataRole.UserRole)
+            )
         )
         self.navigation.setCurrentRow(0)
         self.activity = QWidget()
@@ -249,6 +273,30 @@ class MainWindow(QMainWindow):
         dark.setChecked(bool(self.settings.value("darkAppearance", False, type=bool)))
         dark.toggled.connect(self.apply_theme)
         theme.addAction(dark)
+        reduced = QAction("Reduce apparatus animation", self)
+        reduced.setCheckable(True)
+        reduced.setChecked(bool(self.settings.value("reducedMotion", False, type=bool)))
+
+        def motion(value):
+            self.settings.setValue("reducedMotion", value)
+            self.apparatus.diagram.reduced_motion = value
+
+        reduced.toggled.connect(motion)
+        motion(reduced.isChecked())
+        theme.addAction(reduced)
+        larger = QAction("Larger interface text", self)
+        larger.setCheckable(True)
+        larger.setChecked(bool(self.settings.value("largeText", False, type=bool)))
+
+        def text_size(value):
+            self.settings.setValue("largeText", value)
+            font = self.font()
+            font.setPointSize(12 if value else 10)
+            self.setFont(font)
+
+        larger.toggled.connect(text_size)
+        text_size(larger.isChecked())
+        theme.addAction(larger)
         self.apply_theme(dark.isChecked())
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -417,6 +465,30 @@ class MainWindow(QMainWindow):
         self.state_details = QLabel()
         self.state_details.setWordWrap(True)
         workspace.addWidget(self.state_details)
+        shortcuts = self.group("Start with a saved experiment", layout)
+        self.note(
+            shortcuts,
+            "Templates retain recipes, measurement settings and cleaning. Check the attached bottles and tube contents before running.",
+        )
+        shortcuts.addWidget(
+            self.button("Browse templates…", self.recall_recipe, control=True)
+        )
+        shortcuts.addWidget(
+            self.button("Open results", lambda: self.go(4), control=True)
+        )
+        if self.client.info["simulation"]:
+            example = self.group("Explore without instruments", layout)
+            self.note(
+                example,
+                "Load a water-only example, review it and watch the same protocol used by the instruments. Generated data stays in this simulation workspace.",
+            )
+            example.addWidget(
+                self.button(
+                    "Load simulation example",
+                    lambda: self.simulation_example(),
+                    primary=True,
+                )
+            )
         layout.addStretch()
 
     def switch_mode(self):
@@ -434,8 +506,12 @@ class MainWindow(QMainWindow):
         client = self.client
         simulate = not client.info["simulation"]
         base = (
-            client.root.parent
-            if client.info["simulation"] and client.root.name == "simulation"
+            (
+                client.root.parent
+                if client.root.name == "simulation"
+                else client.root.with_name(client.root.name + "-instruments")
+            )
+            if client.info["simulation"]
             else client.root
         )
         root = base / "simulation" if simulate else base
@@ -504,6 +580,7 @@ class MainWindow(QMainWindow):
 
     def _sources(self):
         from ui.qt.setup_page import build_setup
+
         build_setup(self)
 
     def discover_ports(self):
@@ -552,6 +629,7 @@ class MainWindow(QMainWindow):
         states = {p.selector_port: p.status for p in snapshot.priming}
         assignments = {e.selector_port: e for e in config.entries}
         from ui.qt.setup_page import populate_sources
+
         populate_sources(self, assignments, states, allowances, stocks)
         self.dirty = False
         self.source_hint.setText(
@@ -764,7 +842,8 @@ class MainWindow(QMainWindow):
         outer.addWidget(self.experiment_tabs, 1)
         sections = []
         for title in ("1  Recipe", "2  Measurement", "3  Review & run"):
-            page = QWidget(); section = QVBoxLayout(page)
+            page = QWidget()
+            section = QVBoxLayout(page)
             self.experiment_tabs.addTab(page, title)
             sections.append(section)
         layout = sections[1]
@@ -895,7 +974,11 @@ class MainWindow(QMainWindow):
         self.preview.setMinimumHeight(120)
         layout.addWidget(self.preview)
         details = QCheckBox("Show pump steps, strokes and rounding")
-        details.toggled.connect(lambda visible: [self.preview.setColumnHidden(col, not visible) for col in (4, 5, 6)])
+        details.toggled.connect(
+            lambda visible: [
+                self.preview.setColumnHidden(col, not visible) for col in (4, 5, 6)
+            ]
+        )
         layout.addWidget(details)
         self.plan_summary = self.note(
             layout, "Review a plan to see exact step rounding and total liquid usage."
@@ -1037,7 +1120,9 @@ class MainWindow(QMainWindow):
             self.fraction_note.setText("\n".join(lines))
             if hasattr(self, "batch_summary"):
                 count = self.count.value() if self.workflow.currentIndex() == 0 else 1
-                self.batch_summary.setText(f"{self.queue.rowCount()} fresh preparations × {count} measurements = {self.queue.rowCount() * count} measurements. Shared method: {self.method.kind.currentText()} · {self.workflow.currentText()}.")
+                self.batch_summary.setText(
+                    f"{self.queue.rowCount()} fresh preparations × {count} measurements = {self.queue.rowCount() * count} measurements. Shared method: {self.method.kind.currentText()} · {self.workflow.currentText()}."
+                )
 
     def update_queue_columns(self):
         if self.configuration is None:
@@ -1083,7 +1168,13 @@ class MainWindow(QMainWindow):
     def remove_queue(self):
         if self.queue.currentRow() >= 0:
             row = self.queue.currentRow()
-            self.removed_recipe = (self.queue.item(row, 0).text(), [self.queue.cellWidget(row, c).value() for c in range(1, self.queue.columnCount())])
+            self.removed_recipe = (
+                cast(QTableWidgetItem, self.queue.item(row, 0)).text(),
+                [
+                    cast(QDoubleSpinBox, self.queue.cellWidget(row, c)).value()
+                    for c in range(1, self.queue.columnCount())
+                ],
+            )
             self.queue.removeRow(row)
             self.invalidate_plan()
 
@@ -1110,18 +1201,28 @@ class MainWindow(QMainWindow):
 
     def save_recipe(self):
         from ui.qt.templates import save_template
+
         save_template(self)
 
     def recall_recipe(self):
         from ui.qt.templates import browse_templates
+
         browse_templates(self)
 
     def duplicate_queue(self):
         row = self.queue.currentRow()
         if row < 0:
-            self.message.setText("Select a mixture to duplicate as a fresh preparation.")
+            self.message.setText(
+                "Select a mixture to duplicate as a fresh preparation."
+            )
             return
-        self.append_recipe(self.queue.item(row, 0).text() + " · replicate", [self.queue.cellWidget(row, c).value() for c in range(1, self.queue.columnCount())])
+        self.append_recipe(
+            cast(QTableWidgetItem, self.queue.item(row, 0)).text() + " · replicate",
+            [
+                cast(QDoubleSpinBox, self.queue.cellWidget(row, c)).value()
+                for c in range(1, self.queue.columnCount())
+            ],
+        )
 
     def undo_queue(self):
         removed = getattr(self, "removed_recipe", None)
@@ -1131,12 +1232,14 @@ class MainWindow(QMainWindow):
 
     def create_series(self):
         from ui.qt.templates import create_series
+
         create_series(self)
 
     def simulation_example(self, method=0):
         if not self.client.info["simulation"]:
             self.message.setText("Switch to Simulation to load example bottles.")
             return
+
         def ready(_):
             self.reload_sources()
             self.method.kind.setCurrentIndex(method)
@@ -1146,7 +1249,10 @@ class MainWindow(QMainWindow):
             self.add_queue()
             self.go(2)
             self.experiment_tabs.setCurrentIndex(1)
-            self.message.setText("Water-only simulation example loaded. Review the method, then choose Review delivery plan on Recipe.")
+            self.message.setText(
+                "Water-only simulation example loaded. Review the method, then choose Review delivery plan on Recipe."
+            )
+
         self.call("engine", "prepare_simulation_example", callback=ready)
 
     def append_recipe(self, name, values):
@@ -1383,7 +1489,9 @@ class MainWindow(QMainWindow):
     def _live(self):
         layout = self.layouts[3]
         self.live_status = self.note(layout, "No measurement yet.")
-        self.apparatus = ApparatusView(self.plumbing, layout_path=self.client.root / "apparatus-layout.json")
+        self.apparatus = ApparatusView(
+            self.plumbing, layout_path=self.client.root / "apparatus-layout.json"
+        )
         apparatus_toggle = QCheckBox("Show apparatus")
         apparatus_toggle.setChecked(True)
         apparatus_toggle.toggled.connect(self.apparatus.setVisible)
@@ -1409,7 +1517,9 @@ class MainWindow(QMainWindow):
         toolbar.setIconSize(QSize(18, 18))
         chart_layout.addWidget(toolbar)
         self.canvas.setMinimumHeight(160)
-        self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        self.canvas.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored
+        )
         chart_layout.addWidget(self.canvas, 1)
         chart_layout.addWidget(
             self.button("Export live curve as CSV…", self.export_live, control=True)
@@ -1451,7 +1561,16 @@ class MainWindow(QMainWindow):
         axes.set_ylabel("Current (µA)")
         axes.grid(alpha=0.2)
         if self.client.info["simulation"]:
-            axes.text(.99, .98, "SIMULATED DATA", transform=axes.transAxes, ha="right", va="top", fontsize=8, color="#986000")
+            axes.text(
+                0.99,
+                0.98,
+                "SIMULATED DATA",
+                transform=axes.transAxes,
+                ha="right",
+                va="top",
+                fontsize=8,
+                color="#986000",
+            )
         if series:
             axes.legend(fontsize=8, loc="upper left")
         canvas.draw_idle()
@@ -1482,6 +1601,7 @@ class MainWindow(QMainWindow):
 
     def _results(self):
         from ui.qt.results_page import build_results
+
         build_results(self)
 
     def change_result_page(self, direction):
@@ -1492,11 +1612,13 @@ class MainWindow(QMainWindow):
     def refresh_results(self):
         query = self.search.text().strip()
         offset = self.result_offset
+
         def ready(runs):
             if query != self.search.text().strip() or offset != self.result_offset:
                 self.refresh_results()
                 return
             self.show_results(runs)
+
         self.run(
             "results",
             lambda: self.client.experiment.list_saved_experiment_runs(
@@ -1526,6 +1648,7 @@ class MainWindow(QMainWindow):
     @staticmethod
     def display_date(value):
         from datetime import datetime
+
         try:
             return datetime.fromisoformat(value).astimezone().strftime("%d %b %Y %H:%M")
         except ValueError:
@@ -1593,7 +1716,11 @@ class MainWindow(QMainWindow):
                     }:
                         self.saved_axes.annotate(f"{y[i]:.3g} µA", (x[i], y[i]))
             self.saved_canvas.draw_idle()
-        self.loaded_note.setText("\n".join(f"Curve {i + 1}: {m.file_name}" for i, m in enumerate(measurements)))
+        self.loaded_note.setText(
+            "\n".join(
+                f"Curve {i + 1}: {m.file_name}" for i, m in enumerate(measurements)
+            )
+        )
 
     def metric_plot(self):
         records = [
@@ -1667,10 +1794,10 @@ class MainWindow(QMainWindow):
         import csv
         import io
         import json
+        import os
+        import tempfile
         import zipfile
         from pathlib import Path
-        import tempfile
-        import os
 
         if not getattr(self, "metric_rows", None) and not self._last_measurement:
             self.message.setText("Load curves or plot a concentration series first.")
@@ -1697,7 +1824,7 @@ class MainWindow(QMainWindow):
                             ["concentration_mol_l", self.metric_label, "measurement_id"]
                         )
                         writer.writerows(self.metric_rows)
-                        metadata = {"analysis": self.metric_label}
+                        metadata: dict[str, Any] = {"analysis": self.metric_label}
                     else:
                         writer.writerow(["session", "series", "x", "current_uA"])
                         metadata = {
@@ -1718,7 +1845,9 @@ class MainWindow(QMainWindow):
                                 )
                     out.writestr("data.csv", stream.getvalue())
                     metadata["simulation"] = self.client.info["simulation"]
-                    metadata["volume_provenance"] = "Commanded values are not measured delivery"
+                    metadata["volume_provenance"] = (
+                        "Commanded values are not measured delivery"
+                    )
                     out.writestr("metadata.json", json.dumps(metadata, indent=2))
                 os.replace(archive, destination)
             self.message.setText("Exported analysis bundle.")
@@ -1814,7 +1943,10 @@ class MainWindow(QMainWindow):
                     writer = csv.writer(stream)
                     writer.writerow(["series", "x", "current_uA", "simulation"])
                     for label, x, y in self.plot_series.values():
-                        writer.writerows((label, a, b, self.client.info["simulation"]) for a, b in zip(x, y))
+                        writer.writerows(
+                            (label, a, b, self.client.info["simulation"])
+                            for a, b in zip(x, y)
+                        )
             except OSError as error:
                 self.message.setText(str(error))
 
@@ -1836,7 +1968,12 @@ class MainWindow(QMainWindow):
                 for m in self.loaded_curves:
                     for s in m.series:
                         writer.writerows(
-                            (f"{m.file_name} · {s.label}", x, y, self.client.info["simulation"])
+                            (
+                                f"{m.file_name} · {s.label}",
+                                x,
+                                y,
+                                self.client.info["simulation"],
+                            )
                             for x, y in zip(s.x_values, s.currents_ua)
                         )
             self.message.setText("Curve exported to " + path)
@@ -1845,34 +1982,44 @@ class MainWindow(QMainWindow):
 
     def _maintenance(self):
         layout = self.layouts[5]
-        self.recovery_note = self.note(
-            layout,
-            "Use maintenance after a run or when the engine requests recovery. Inspect the real instrument before acknowledging a recovered state.",
-        )
-        group = self.group("Source line maintenance — follow this order", layout)
-        group.addWidget(
-            self.button("1. Recover source lines and clear cell", self.recover_lines)
-        )
-        group.addWidget(
-            self.button(
-                "2. Rinse recovered source lines",
+        self.recovery_note = self.note(layout, "Checking workflow state…")
+        procedures = (
+            (
+                "1  Recover liquid",
+                "Return recoverable source liquid and clear the cell. Review a plan first: it supplies the maintenance volumes.",
+                "Recover source lines",
+                self.recover_lines,
+            ),
+            (
+                "2  Rinse recovered lines",
+                "Wash the recovered source tubing with water. Available only after source recovery; the engine checks the required state.",
+                "Rinse lines",
                 lambda: self.call("experiment", "rinse_recovered_source_lines"),
-            )
-        )
-        group.addWidget(
-            self.button(
-                "3. Empty maintained source lines with air",
+            ),
+            (
+                "3  Empty with air",
+                "Clear liquid from maintained lines using air after rinsing. Inspect the apparatus before its next use.",
+                "Empty maintained lines",
                 lambda: self.call("experiment", "air_empty_maintained_source_lines"),
+            ),
+        )
+        for title, description, action, callback in procedures:
+            group = self.group(title, layout)
+            self.note(group, description)
+            group.addWidget(self.button(action, callback))
+        recovery = self.group("Interruption and troubleshooting", layout)
+        self.note(
+            recovery,
+            "Reconnection does not confirm the physical state. Inspect syringe, routing, bottles, vessel and cell before acknowledging recovery. A software restart cannot guarantee that the measurement device has stopped.",
+        )
+        recovery.addWidget(
+            self.button(
+                "Record completed recovery inspection…", self.acknowledge_recovery
             )
         )
-        group.addWidget(
-            self.button("Acknowledge inspected recovery…", self.acknowledge_recovery)
-        )
-        group.addWidget(
+        recovery.addWidget(
             self.button(
-                "Restart unresponsive measurement worker…",
-                self.recover_worker,
-                control=True,
+                "Restart measurement worker…", self.recover_worker, control=True
             )
         )
         layout.addStretch()
@@ -1921,12 +2068,26 @@ class MainWindow(QMainWindow):
             self.call("engine", "recover_instrument", {"verified_stopped": True})
 
     def _manual(self):
-        layout = self.layouts[6]
+        outer = self.layouts[6]
+        # The reviewed-stage controls are constructed by the experiment builder.
+        stage_item = outer.takeAt(1)
+        stages = stage_item.widget() if stage_item else None
+        tabs = QTabWidget()
+        outer.addWidget(tabs, 1)
+        pump_page = QWidget()
+        layout = QVBoxLayout(pump_page)
+        tabs.addTab(pump_page, "Pump & valve")
+        stage_page = QWidget()
+        stage_layout = QVBoxLayout(stage_page)
+        if stages:
+            stage_layout.addWidget(stages)
+        stage_layout.addStretch()
         self.note(
             layout,
             "Manual actions can invalidate the prepared mixture and source line state. Use these controls for commissioning and troubleshooting.",
         )
         group = self.group("Syringe controls", layout)
+        pump_group = group
         form = QFormLayout()
         group.addLayout(form)
         self.manual_volume = number(0.5, 0.001, 5, 4, " mL")
@@ -2001,6 +2162,34 @@ class MainWindow(QMainWindow):
                 "Home selector", lambda: self.call("runze", "reset_selector_to_home")
             )
         )
+        self.manual_preview = self.note(layout, "")
+
+        def preview():
+            self.manual_preview.setText(
+                f"Command preview: {self.manual_volume.value():g} mL through syringe {self.manual_port.currentText()} at {self.manual_rpm.value()} RPM. Selector choice: {self.selector_port.currentText()}. Move the selector explicitly before transferring; this selection alone does not move it."
+            )
+
+        for field in (self.manual_volume, self.manual_rpm):
+            field.valueChanged.connect(preview)
+        self.manual_port.currentIndexChanged.connect(preview)
+        self.selector_port.currentIndexChanged.connect(preview)
+        preview()
+        controls = []
+        for i in reversed(range(pump_group.count())):
+            item = pump_group.itemAt(i)
+            if item and isinstance(item.widget(), QPushButton):
+                widget = item.widget()
+                pump_group.removeItem(item)
+                controls.insert(0, widget)
+        grid = QGridLayout()
+        pump_group.addLayout(grid)
+        for i, button in enumerate(controls):
+            grid.addWidget(button, i // 2, i % 2)
+        layout.addStretch()
+        measure_page = QWidget()
+        layout = QVBoxLayout(measure_page)
+        tabs.addTab(measure_page, "Measurement")
+        tabs.addTab(stage_page, "Reviewed stages")
         group = self.group("Standalone electrochemical measurement", layout)
         self.manual_method = MethodEditor()
         group.addWidget(self.manual_method)
@@ -2024,6 +2213,11 @@ class MainWindow(QMainWindow):
 
     def _help(self):
         layout = self.layouts[7]
+        search = QLineEdit()
+        search.setPlaceholderText("Search help: tubes, templates, pause, volume…")
+        search.setAccessibleName("Search help")
+        layout.addWidget(search)
+        topics = []
         for title, text in [
             (
                 "First experiment",
@@ -2047,15 +2241,39 @@ class MainWindow(QMainWindow):
             ),
             (
                 "Optimization",
-                "Review a recipe with variable stocks, then choose Suggest next recipe. The Gaussian-process model uses compatible saved objectives to propose one bounded recipe for review. Each proposal requires a new plan review before execution.",
+                "Review a recipe with variable stocks, then choose Suggest next mixture. Search for higher mean scan maximum current or explore poorly sampled compositions. Accept a suggestion to add it to the draft for delivery review.",
             ),
         ]:
-            self.note(self.group(title, layout), text)
+            group = self.group(title, layout)
+            self.note(group, text)
+            topics.append((group.parentWidget(), (title + " " + text).lower()))
         self.note(
             layout,
             "Protocol icon key — hover over an icon for its meaning. Only applicable steps appear in a reviewed recipe; the live timeline records actual substeps.",
         )
         layout.addWidget(ProtocolLegend())
+        for title, text in (
+            (
+                "Recipe percentages and tubes",
+                "Fill remaining mixture volume means water supplies the remaining percentage. Set percentage per mixture lets each queue row differ. Tube contents means what is inside the bottle-to-selector tube; inspection records state without moving any liquid.",
+            ),
+            (
+                "Templates and repeats",
+                "Templates save a complete batch and its method/cleaning settings. Physical readiness and bottle volumes are not copied. Duplicate makes a fresh preparation; measurements per preparation reuse the same prepared mixture.",
+            ),
+            (
+                "Transfer and cleaning settings",
+                "Transfer speed controls liquid movement outside measurement. Cell loading speed controls approach to the cell. Fresh mixture between measurements replaces cell contents between stopped-flow acquisitions. RPM is a pump setting, not a sensor-measured flow rate. Extra source rinse and vessel/cell rinses consume additional water.",
+            ),
+        ):
+            group = self.group(title, layout)
+            self.note(group, text)
+            topics.append((group.parentWidget(), (title + " " + text).lower()))
+        search.textChanged.connect(
+            lambda value: [
+                widget.setVisible(value.lower() in text) for widget, text in topics
+            ]
+        )
         self.note(layout, "Data folder: " + str(self.client.root))
         layout.addStretch()
 
@@ -2221,12 +2439,19 @@ class MainWindow(QMainWindow):
             return
         s = self.snapshot
         e = s.experiment
-        pending_command = any(k.startswith("command-") or k in {"estimate-plan", "switch-workspace"} for k in self.pending)
+        pending_command = any(
+            k.startswith("command-") or k in {"estimate-plan", "switch-workspace"}
+            for k in self.pending
+        )
         for b in self.action_buttons:
             b.setEnabled(not s.busy and not pending_command)
         self.pause.setEnabled(s.busy and e.manual_play_state != "pause_requested")
-        self.pause.setText("Pause requested" if e.manual_play_state == "pause_requested" else "Pause")
-        self.pause.setToolTip("Finish the current stage, then preserve the queue for resuming.")
+        self.pause.setText(
+            "Pause requested" if e.manual_play_state == "pause_requested" else "Pause"
+        )
+        self.pause.setToolTip(
+            "Finish the current stage, then preserve the queue for resuming."
+        )
         self.stop.setEnabled(s.busy or s.runze_connected or s.emstat_connected)
         self.start.setEnabled(
             bool(self.plans)
@@ -2240,7 +2465,11 @@ class MainWindow(QMainWindow):
         self.resume.setEnabled(not s.busy and e.manual_play_state == "paused")
         self.discard.setEnabled(not s.busy and e.manual_play_state == "paused")
         self.plan_button.setEnabled(
-            not s.busy and not pending_command and not self.dirty and s.runze_connected and s.emstat_connected
+            not s.busy
+            and not pending_command
+            and not self.dirty
+            and s.runze_connected
+            and s.emstat_connected
         )
 
     def stop_instruments(self):

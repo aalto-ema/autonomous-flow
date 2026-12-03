@@ -1,6 +1,7 @@
 import threading
 
 from PySide6.QtCore import QAbstractTableModel, QObject, Qt, Signal
+from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QComboBox,
@@ -41,7 +42,11 @@ def number(value, minimum: float = 0, maximum: float = 10000, decimals=4, suffix
     widget.setValue(value)
     widget.setSuffix(suffix)
     widget.setKeyboardTracking(False)
+    widget.setMinimumWidth(120)
     widget.setMaximumWidth(210)
+    widget.lineEdit().setStyleSheet(
+        "border: none; padding: 0px; min-height: 0px; background: transparent;"
+    )
     widget.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
     return widget
 
@@ -51,7 +56,11 @@ def integer(value, minimum=1, maximum=1000):
     widget.setRange(minimum, maximum)
     widget.setValue(value)
     widget.setKeyboardTracking(False)
+    widget.setMinimumWidth(120)
     widget.setMaximumWidth(210)
+    widget.lineEdit().setStyleSheet(
+        "border: none; padding: 0px; min-height: 0px; background: transparent;"
+    )
     widget.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
     return widget
 
@@ -127,7 +136,9 @@ class MethodEditor(QWidget):
         for label, cls, fields in self.definitions:
             page = QWidget()
             form = QFormLayout(page)
-            form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+            form.setFieldGrowthPolicy(
+                QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint
+            )
             values = {}
             for key, title, value, minimum, maximum, suffix in fields:
                 widget = (
@@ -202,11 +213,12 @@ def table(headers):
 
 class FractionInput(QDoubleSpinBox):
     """Store fractions without changing engine precision; edit percentages."""
+
     def __init__(self, value=0.1):
         super().__init__()
         self.setRange(0, 1)
         self.setDecimals(6)
-        self.setSingleStep(.01)
+        self.setSingleStep(0.01)
         self.setValue(value)
         self.setKeyboardTracking(False)
         self.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
@@ -216,3 +228,18 @@ class FractionInput(QDoubleSpinBox):
 
     def valueFromText(self, text):
         return float(text.replace("%", "").strip()) / 100
+
+    def validate(self, text, position):
+        cleaned = text.replace("%", "").strip()
+        if cleaned in {"", "."}:
+            return QValidator.State.Intermediate, text, position
+        try:
+            value = float(cleaned)
+            valid = 0 <= value <= 100
+        except ValueError:
+            valid = False
+        return (
+            (QValidator.State.Acceptable if valid else QValidator.State.Invalid),
+            text,
+            position,
+        )

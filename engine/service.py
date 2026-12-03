@@ -174,22 +174,54 @@ class ExperimentEngine:
             "engine": self,
         }
 
+    def configure_simulation(self, *, speed="realistic", fail_next_transfer=False):
+        if not self.simulation:
+            raise ValueError("Simulation controls cannot change real instruments.")
+        if speed not in {"realistic", "fast"}:
+            raise ValueError("Choose realistic or fast simulation pacing.")
+        import os
+
+        os.environ["AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S"] = (
+            "0.45" if speed == "realistic" else "0.002"
+        )
+        os.environ["AUTONOMOUS_FLOW_SIMULATION_POINT_DELAY_S"] = (
+            "0.08" if speed == "realistic" else "0.005"
+        )
+        if fail_next_transfer:
+            if not self.runze.connected:
+                raise ValueError("Connect the simulated pump before arming a failure.")
+            from adapters.simulated import SimulatedSyringe
+
+            syringe = self.runze._syringe
+            if not isinstance(syringe, SimulatedSyringe):
+                raise ValueError("Simulated syringe is unavailable.")
+            syringe.fail_next = True
+        return True
+
     def prepare_simulation_example(self):
         if not self.simulation:
             raise ValueError("Examples can initialise bottles only in Simulation mode.")
         if self.experiment.snapshot.workflow_phase not in {"ready", "inactive"}:
-            raise ValueError("Finish or recover the current experiment before loading an example.")
+            raise ValueError(
+                "Finish or recover the current experiment before loading an example."
+            )
         if not self.runze.connected:
             self.runze.connect(port="simulation")
         if not self.emstat.connected:
             self.emstat.connect()
         current = self.repository.load_current_source_configuration()
+        # Only the simulated apparatus may establish these physical states.
+        for port in self.plumbing.liquid_sources:
+            self.experiment.set_source_line_state(
+                selector_port=port.number, status="air_filled"
+            )
         self.experiment.replace_source_configuration(
-            entries=tuple(SourceConfigurationEntry(p.number, p.key, None, p.key == "water") for p in self.plumbing.liquid_sources),
+            entries=tuple(
+                SourceConfigurationEntry(p.number, p.key, None, p.key == "water")
+                for p in self.plumbing.liquid_sources
+            ),
             expected_revision=current.revision,
         )
-        water = next(p for p in self.plumbing.liquid_sources if p.key == "water")
-        self.experiment.set_source_line_state(selector_port=water.number, status="air_filled")
         self.repository.record_recipe_allowance(stock_id=None, volume_ml=100)
         return True
 

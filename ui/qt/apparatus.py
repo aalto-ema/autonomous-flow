@@ -16,6 +16,7 @@ class PlumbingDrawing(QWidget):
         super().__init__()
         self.layout_path = layout_path
         self.editable = editable
+        self.reduced_motion = False
         self.dragging = None
         self.layout_stamp = None
         self.setMinimumHeight(150)
@@ -85,8 +86,19 @@ class PlumbingDrawing(QWidget):
             try:
                 positions = json.loads(self.layout_path.read_text())
                 for key, point in positions.items():
-                    if key in self.nodes and len(point) == 2 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in point):
-                        self.nodes[key] = (max(90, min(860, point[0])), max(20, min(170, point[1])), self.nodes[key][2])
+                    if (
+                        key in self.nodes
+                        and len(point) == 2
+                        and all(
+                            isinstance(v, (int, float)) and math.isfinite(v)
+                            for v in point
+                        )
+                    ):
+                        self.nodes[key] = (
+                            max(90, min(860, point[0])),
+                            max(20, min(170, point[1])),
+                            self.nodes[key][2],
+                        )
                 self.layout_stamp = stamp
             except (ValueError, TypeError, OSError):
                 pass
@@ -103,29 +115,47 @@ class PlumbingDrawing(QWidget):
 
     def diagram_point(self, event):
         scale = min(self.width() / 950, self.height() / 190)
-        return ((event.position().x() - (self.width()-950*scale)/2)/scale,
-                (event.position().y() - (self.height()-190*scale)/2)/scale)
+        return (
+            (event.position().x() - (self.width() - 950 * scale) / 2) / scale,
+            (event.position().y() - (self.height() - 190 * scale) / 2) / scale,
+        )
 
     def mousePressEvent(self, event):
         if not self.editable:
             return super().mousePressEvent(event)
         x, y = self.diagram_point(event)
-        self.dragging = next((key for key, (a, b, _) in self.nodes.items() if abs(a-x)<80 and abs(b-y)<18), None)
+        self.dragging = next(
+            (
+                key
+                for key, (a, b, _) in self.nodes.items()
+                if abs(a - x) < 80 and abs(b - y) < 18
+            ),
+            None,
+        )
 
     def mouseMoveEvent(self, event):
         if self.dragging:
             x, y = self.diagram_point(event)
-            self.nodes[self.dragging] = (max(90, min(860, x)), max(20, min(170, y)), self.nodes[self.dragging][2])
-            self.rebuild_paths(); self.update()
+            self.nodes[self.dragging] = (
+                max(90, min(860, x)),
+                max(20, min(170, y)),
+                self.nodes[self.dragging][2],
+            )
+            self.rebuild_paths()
+            self.update()
 
     def mouseReleaseEvent(self, event):
         if self.dragging and self.layout_path:
             try:
                 temp = self.layout_path.with_suffix(".tmp")
-                temp.write_text(json.dumps({key: value[:2] for key, value in self.nodes.items()}))
+                temp.write_text(
+                    json.dumps({key: value[:2] for key, value in self.nodes.items()})
+                )
                 temp.replace(self.layout_path)
             except OSError:
-                self.setToolTip("Could not save diagram positions. Physical routing is unchanged.")
+                self.setToolTip(
+                    "Could not save diagram positions. Physical routing is unchanged."
+                )
         self.dragging = None
 
     def advance(self):
@@ -148,10 +178,12 @@ class PlumbingDrawing(QWidget):
                 )
             )
             if key == "emstat":
-                pen = p.pen(); pen.setStyle(Qt.PenStyle.DashLine); p.setPen(pen)
+                pen = p.pen()
+                pen.setStyle(Qt.PenStyle.DashLine)
+                p.setPen(pen)
             for a, b in zip(points, points[1:]):
                 p.drawLine(QPointF(*a), QPointF(*b))
-            if key in self.moving:
+            if key in self.moving and not self.reduced_motion:
                 t = self.phase if self.moving[key] else 1 - self.phase
                 t = min(t, 0.999) * (len(points) - 1)
                 i = int(t)
@@ -184,7 +216,9 @@ class ApparatusView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.plumbing = plumbing
-        self.diagram = PlumbingDrawing(plumbing, layout_path=layout_path, editable=editable)
+        self.diagram = PlumbingDrawing(
+            plumbing, layout_path=layout_path, editable=editable
+        )
         self.caption = QLabel("Waiting for instrument status…")
         self.caption.setTextFormat(Qt.TextFormat.PlainText)
         self.caption.setWordWrap(True)
@@ -270,7 +304,7 @@ class ApparatusView(QWidget):
             moving.clear()
         self.diagram.active = active
         self.diagram.moving = moving
-        if moving and self.isVisible():
+        if moving and self.isVisible() and not self.diagram.reduced_motion:
             if not self.diagram.clock.isActive():
                 self.diagram.clock.start()
         else:

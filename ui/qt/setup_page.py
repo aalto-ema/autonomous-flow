@@ -1,127 +1,292 @@
 """Task-focused setup surfaces; commands remain owned by MainWindow/engine."""
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
-    QTabWidget, QScrollArea, QComboBox, QCheckBox, QLabel, QGroupBox)
-from PySide6.QtCore import Qt
+
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QScrollArea,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
 from storage.experiment_repository import SourceConfigurationEntry
-from ui.qt.widgets import number
 from ui.qt.apparatus import ApparatusView
+from ui.qt.widgets import number
 
 
 def build_setup(w):
     layout = w.layouts[1]
     tabs = QTabWidget()
     layout.addWidget(tabs, 1)
-    sources = QWidget(); source_layout = QVBoxLayout(sources)
+    sources = QWidget()
+    source_layout = QVBoxLayout(sources)
     tabs.addTab(sources, "Bottles & stocks")
-    w.note(source_layout, "Assign a stock to each bottle. Usable volume is an operator-entered recipe allowance after reserving priming and cleaning liquid; it is shared by bottles using the same stock.")
-    actions = QHBoxLayout(); source_layout.addLayout(actions)
+    w.note(
+        source_layout,
+        "Assign a stock to each bottle. Usable volume is an operator-entered recipe allowance after reserving priming and cleaning liquid; it is shared by bottles using the same stock.",
+    )
+    actions = QHBoxLayout()
+    source_layout.addLayout(actions)
     actions.addWidget(w.button("Create stock…", w.new_stock))
     actions.addWidget(w.button("Save assignments", w.save_sources, primary=True))
     actions.addWidget(w.button("Reload", w.reload_sources, control=True))
     actions.addStretch()
-    scroll = QScrollArea(); scroll.setWidgetResizable(True)
-    w.sources = QWidget(); w.source_rows = QVBoxLayout(w.sources)
-    scroll.setWidget(w.sources); source_layout.addWidget(scroll, 1)
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    w.sources = QWidget()
+    w.source_rows = QVBoxLayout(w.sources)
+    scroll.setWidget(w.sources)
+    source_layout.addWidget(scroll, 1)
     w.source_hint = w.note(source_layout, "Loading bottles…")
-    connections = QWidget(); connection = QVBoxLayout(connections)
+    connections = QWidget()
+    connection = QVBoxLayout(connections)
     tabs.addTab(connections, "Instruments")
-    w.note(connection, "Simulation uses the same controls and workflow with generated data. Hardware connections are used only in Instruments mode.")
+    w.note(
+        connection,
+        "Simulation uses the same controls and workflow with generated data. Hardware connections are used only in Instruments mode.",
+    )
     for title in ("Pump and selector", "Electrochemical instrument"):
         group = w.group(title, connection)
         if title == "Pump and selector":
-            w.port = QComboBox(); w.port.setEditable(True)
-            w.port.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            w.port = QComboBox()
+            w.port.setEditable(True)
+            w.port.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+            )
             w.port.setMinimumContentsLength(18)
-            w.discover_ports(); group.addWidget(w.port)
-            row = QHBoxLayout(); group.addLayout(row)
-            w.pump_connect = w.button("Connect pump", lambda: w.call("runze", "connect", {"port": w.port.currentText()}, w.after_connect), primary=True)
+            w.discover_ports()
+            group.addWidget(w.port)
+            row = QHBoxLayout()
+            group.addLayout(row)
+            w.pump_connect = w.button(
+                "Connect pump",
+                lambda: w.call(
+                    "runze", "connect", {"port": w.port.currentText()}, w.after_connect
+                ),
+                primary=True,
+            )
             row.addWidget(w.pump_connect)
             row.addWidget(w.button("Disconnect", lambda: w.call("runze", "disconnect")))
             row.addWidget(w.button("Find ports", w.discover_ports, control=True))
             row.addStretch()
         else:
-            row = QHBoxLayout(); group.addLayout(row)
-            w.palm_connect = w.button("Connect EmStat", lambda: w.call("emstat", "connect", callback=w.after_connect), primary=True)
+            row = QHBoxLayout()
+            group.addLayout(row)
+            w.palm_connect = w.button(
+                "Connect EmStat",
+                lambda: w.call("emstat", "connect", callback=w.after_connect),
+                primary=True,
+            )
             row.addWidget(w.palm_connect)
-            row.addWidget(w.button("Disconnect", lambda: w.call("emstat", "disconnect")))
+            row.addWidget(
+                w.button("Disconnect", lambda: w.call("emstat", "disconnect"))
+            )
             row.addStretch()
-    connection.addWidget(w.button("Refresh instrument status", lambda: w.call("runze", "refresh_status")))
+    connection.addWidget(
+        w.button("Refresh instrument status", lambda: w.call("runze", "refresh_status"))
+    )
     connection.addStretch()
-    apparatus = QWidget(); apparatus_layout = QVBoxLayout(apparatus)
+    apparatus = QWidget()
+    apparatus_layout = QVBoxLayout(apparatus)
     tabs.addTab(apparatus, "Apparatus")
-    w.note(apparatus_layout, "Configure the physical connections for one syringe, selector and flow cell. Electrical and liquid connections use different line styles. Additional pumps require engine support.")
-    apparatus_layout.addWidget(ApparatusView(w.plumbing, layout_path=w.client.root / "apparatus-layout.json", editable=True))
-    w.note(apparatus_layout, "Drag components to arrange the diagram. Layout changes do not change physical connections; use Edit apparatus for routing.")
+    w.note(
+        apparatus_layout,
+        "Configure the physical connections for one syringe, selector and flow cell. Electrical and liquid connections use different line styles. Additional pumps require engine support.",
+    )
+    apparatus_layout.addWidget(
+        ApparatusView(
+            w.plumbing,
+            layout_path=w.client.root / "apparatus-layout.json",
+            editable=True,
+        )
+    )
+    w.note(
+        apparatus_layout,
+        "Drag components to arrange the diagram. Layout changes do not change physical connections; use Edit apparatus for routing.",
+    )
     used = len(w.plumbing.selector_ports)
-    w.note(apparatus_layout, f"{used} of 10 selector ports assigned · {10-used} available. Add a stock bottle on an unused port in the editor.")
-    apparatus_layout.addWidget(w.button("Edit apparatus / add source…", w.configure_ports, primary=True))
+    w.note(
+        apparatus_layout,
+        f"{used} of 10 selector ports assigned · {10 - used} available. Add a stock bottle on an unused port in the editor.",
+    )
+    apparatus_layout.addWidget(
+        w.button("Edit apparatus / add source…", w.configure_ports, primary=True)
+    )
     apparatus_layout.addStretch()
+    if w.client.info["simulation"]:
+        simulation = QWidget()
+        sim = QVBoxLayout(simulation)
+        tabs.addTab(simulation, "Simulation")
+        w.note(
+            sim,
+            "All normal controls use simulated devices in this workspace. Generated results are kept separate from instrument data.",
+        )
+        pace = QComboBox()
+        pace.addItem("Realistic pacing", "realistic")
+        pace.addItem("Fast walkthrough", "fast")
+        sim.addWidget(pace)
+        sim.addWidget(
+            w.button(
+                "Apply pacing",
+                lambda: w.call(
+                    "engine", "configure_simulation", {"speed": pace.currentData()}
+                ),
+            )
+        )
+        w.note(
+            sim,
+            "Failure scenario: interrupt the next syringe movement after partial travel. The next commanded transfer will fail and require recovery.",
+        )
+        sim.addWidget(
+            w.button(
+                "Arm partial-transfer failure",
+                lambda: w.call(
+                    "engine",
+                    "configure_simulation",
+                    {"speed": pace.currentData(), "fail_next_transfer": True},
+                ),
+            )
+        )
+        sim.addWidget(
+            w.button("Load water-only example", lambda: w.simulation_example())
+        )
+        sim.addStretch()
     layout.addWidget(w.button("Continue to experiments", lambda: w.go(2), control=True))
 
 
 def populate_sources(w, assignments, states, allowances, stocks):
     while w.source_rows.count():
         item = w.source_rows.takeAt(0)
-        if item.widget(): item.widget().deleteLater()
+        if item.widget():
+            item.widget().deleteLater()
     w.source_widgets = {}
     for p in w.plumbing.liquid_sources:
-        entry = assignments.get(p.number, SourceConfigurationEntry(p.number, p.key, None, False))
+        entry = assignments.get(
+            p.number, SourceConfigurationEntry(p.number, p.key, None, False)
+        )
         box = QGroupBox(f"{p.label} · port {p.number}")
         layout = QVBoxLayout(box)
-        first = QHBoxLayout(); layout.addLayout(first)
-        enabled = QCheckBox("Use"); enabled.setChecked(entry.enabled); enabled.setEnabled(p.key != "water")
+        first = QHBoxLayout()
+        layout.addLayout(first)
+        enabled = QCheckBox("Use")
+        enabled.setChecked(entry.enabled)
+        enabled.setEnabled(p.key != "water")
         first.addWidget(enabled)
-        stock = QComboBox(); stock.setMinimumContentsLength(16)
-        stock.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        stock.addItem("Water (built in)" if p.key == "water" else "Choose recorded stock…", None)
+        stock = QComboBox()
+        stock.setMinimumContentsLength(16)
+        stock.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        stock.addItem(
+            "Water (built in)" if p.key == "water" else "Choose recorded stock…", None
+        )
         if p.key != "water":
-            for item in stocks: stock.addItem(item.label, item.id)
+            for item in stocks:
+                stock.addItem(item.label, item.id)
             stock.setCurrentIndex(max(0, stock.findData(entry.source_stock_id)))
-        else: stock.setEnabled(False)
+        else:
+            stock.setEnabled(False)
         stock.setAccessibleName(f"Stock for {p.label}")
         first.addWidget(stock, 1)
-        second = QHBoxLayout(); layout.addLayout(second)
+        second = QHBoxLayout()
+        layout.addLayout(second)
         second.addWidget(QLabel("Usable for recipes"))
         volume = number(0, -1, 100000, 2, " mL")
         volume.setSpecialValueText("Not tracked")
         remaining = allowances.get(entry.source_stock_id)
         volume.setValue(max(0, remaining) if remaining is not None else -1)
         volume.setAccessibleName(f"Usable volume for {p.label}")
-        volume.setToolTip("Enter mL after reserves. Zero means empty; −1 means not tracked. Save source assignment changes before editing volume.")
+        volume.setToolTip(
+            "Enter mL after reserves. Zero means empty; −1 means not tracked. Save source assignment changes before editing volume."
+        )
         volume.setProperty("edited", False)
-        volume.valueChanged.connect(lambda _, field=volume: field.setProperty("edited", True))
+        volume.valueChanged.connect(
+            lambda _, field=volume: field.setProperty("edited", True)
+        )
+
         def save_volume(field=volume, stock_id=entry.source_stock_id):
-            if not field.property("edited"): return
+            if not field.property("edited"):
+                return
             if w.dirty:
-                w.message.setText("Save source assignments before updating usable volume.")
+                w.message.setText(
+                    "Save source assignments before updating usable volume."
+                )
                 return
             amount = field.value()
+
             def saved(_):
                 field.setProperty("edited", False)
                 w.invalidate_plan()
-                w.message.setText("Usable recipe volume saved." if amount >= 0 else "Volume tracking disabled for this stock.")
-            w.call("repository", "record_recipe_allowance" if amount >= 0 else "clear_recipe_allowance",
-                   {"stock_id": stock_id, **({"volume_ml": amount} if amount >= 0 else {})}, saved)
+                w.message.setText(
+                    "Usable recipe volume saved."
+                    if amount >= 0
+                    else "Volume tracking disabled for this stock."
+                )
+
+            w.call(
+                "repository",
+                "record_recipe_allowance" if amount >= 0 else "clear_recipe_allowance",
+                {
+                    "stock_id": stock_id,
+                    **({"volume_ml": amount} if amount >= 0 else {}),
+                },
+                saved,
+            )
+
         volume.editingFinished.connect(save_volume)
-        volume.setEnabled(entry.enabled and (entry.source_stock_id is not None or p.key == "water"))
+        volume.setEnabled(
+            entry.enabled and (entry.source_stock_id is not None or p.key == "water")
+        )
         second.addWidget(volume)
         second.addStretch()
-        condition = w.button(states.get(p.number, "unknown").replace("_", " ").capitalize() + " · inspect tube…",
-            lambda checked=False, port=p.number: w.confirm_line(port), control=True)
+        condition = w.button(
+            states.get(p.number, "unknown").replace("_", " ").capitalize()
+            + " · inspect tube…",
+            lambda checked=False, port=p.number: w.confirm_line(port),
+            control=True,
+        )
         second.addWidget(condition)
         if remaining is not None and remaining < 0:
-            w.note(layout, f"Allowance exceeded by {-remaining:.2f} mL. Recheck the bottle before running.")
-        policy = QComboBox(); policy.addItems(["Fill remaining mixture volume" if p.key == "water" else "Set percentage per mixture", "Same percentage in every mixture"])
+            w.note(
+                layout,
+                f"Allowance exceeded by {-remaining:.2f} mL. Recheck the bottle before running.",
+            )
+        policy = QComboBox()
+        policy.addItems(
+            [
+                "Fill remaining mixture volume"
+                if p.key == "water"
+                else "Set percentage per mixture",
+                "Same percentage in every mixture",
+            ]
+        )
         policy.setCurrentIndex(entry.locked_fraction is not None)
         fraction = number(entry.locked_fraction or 0, 0, 1, 4)
         fraction.setEnabled(policy.currentIndex() == 1)
-        details = QWidget(); form = QFormLayout(details)
-        form.addRow("Recipe use", policy); form.addRow("Fixed fraction (0–1)", fraction)
-        toggle = QCheckBox("Recipe defaults"); toggle.toggled.connect(details.setVisible)
-        layout.addWidget(toggle); layout.addWidget(details); details.hide()
-        policy.currentIndexChanged.connect(lambda i, field=fraction: field.setEnabled(i == 1))
+        details = QWidget()
+        form = QFormLayout(details)
+        form.addRow("Recipe use", policy)
+        form.addRow("Fixed fraction (0–1)", fraction)
+        toggle = QCheckBox("Recipe defaults")
+        toggle.toggled.connect(details.setVisible)
+        layout.addWidget(toggle)
+        layout.addWidget(details)
+        details.hide()
+        policy.currentIndexChanged.connect(
+            lambda i, field=fraction: field.setEnabled(i == 1)
+        )
         for field in (enabled, stock, policy, fraction):
-            signal = field.toggled if isinstance(field, QCheckBox) else field.currentIndexChanged if isinstance(field, QComboBox) else field.valueChanged
+            signal = (
+                field.toggled
+                if isinstance(field, QCheckBox)
+                else field.currentIndexChanged
+                if isinstance(field, QComboBox)
+                else field.valueChanged
+            )
             signal.connect(w.source_changed)
         w.source_widgets[p.number] = (enabled, stock, policy, fraction)
         w.source_rows.addWidget(box)

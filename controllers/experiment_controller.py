@@ -12,8 +12,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
 
-from palmsens.data_types import Measurement
-
 from analysis.measurement_objectives import (
     DEFAULT_OBJECTIVE,
     OBJECTIVE_DEFINITIONS,
@@ -47,6 +45,7 @@ from fluidics.runze_fluidics import (
     build_mixture_transfer_diagnostics,
 )
 from fluidics.runze_plumbing import SelectorPortConfig
+from palmsens.data_types import Measurement
 from palmsens.emstat4s import (
     ChronoamperometrySettings,
     CyclicVoltammetrySettings,
