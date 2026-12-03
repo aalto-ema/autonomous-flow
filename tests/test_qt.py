@@ -38,8 +38,11 @@ class DesktopTests(unittest.TestCase):
                         window.configuration is not None and window.snapshot is not None
                     )
                 )
-                client.runze.connect(port="simulation")
-                client.emstat.connect()
+                window.connect_simulated()
+                self.assertIn(
+                    "Connect simulated instruments", window.activity_label.text()
+                )
+                self.wait(lambda: "connect-simulated-instruments" not in window.pending)
                 client.experiment.set_source_line_state(
                     selector_port=7, status="air_filled"
                 )

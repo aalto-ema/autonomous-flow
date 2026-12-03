@@ -11,10 +11,10 @@ python -m pip install -e .
 python app.py --simulate
 ```
 
-Simulation uses a separate `simulation/` data folder and generated curves. To control instruments:
+Simulation uses a separate `simulation/` data folder and generated curves. Launch without flags for the workspace chooser. In simulation, choose **Connect simulated instruments** on Start here, then confirm the virtual line contents on Instruments and sources. Simulation uses the same planning, manual controls, maintenance, acquisition, analysis and export screens. Live measurement shows the commanded plumbing route above the curve, history and event tabs. To open instrument control directly:
 
 ```sh
-python app.py
+python app.py --hardware
 ```
 
 The equivalent installed command is `autonomous-flow`. A regular wheel installation uses `~/.autonomous-flow/`; a source checkout uses the project directory. Choose another workspace with `--data-dir /path/to/workspace`. Back up the production `data/` and `measurements/` folders before deploying changes to an active laboratory installation.

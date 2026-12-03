@@ -153,6 +153,12 @@ class SimulatedEmStat(EmStat4S):
         self._stop.set()
         return self._active
 
+    def recover(self):
+        if self._active:
+            raise RuntimeError("Wait for the simulated measurement to stop")
+        self._connected = False
+        self._stop.clear()
+
     def estimate_chronoamperometry_duration_s(self, **kw):
         s = kw["settings"]
         return s.run_time_s + s.equilibration_time_s
@@ -189,6 +195,15 @@ class SimulatedEmStat(EmStat4S):
             if on_measurement_starting:
                 on_measurement_starting()
             count = getattr(settings, "scan_count", getattr(settings, "sweep_count", 1))
+            cv = hasattr(settings, "vertex1_potential_v")
+            ca = hasattr(settings, "run_time_s")
+            kind = (
+                "cyclic_voltammetry"
+                if cv
+                else "chronoamperometry"
+                if ca
+                else "linear_sweep_voltammetry"
+            )
             for scan in range(count):
                 xs = []
                 ys = []
@@ -198,11 +213,21 @@ class SimulatedEmStat(EmStat4S):
                             "AUTONOMOUS_FLOW_SIMULATION_POINT_DELAY_S", 0.005
                         )
                     ):
-                        raise MeasurementAbortedError(
-                            None, measurement_type="chronoamperometry"
-                        )
+                        raise MeasurementAbortedError(None, measurement_type=kind)
                     if hasattr(settings, "run_time_s"):
                         x = index * settings.run_time_s / 40
+                    elif cv:
+                        vertices = (
+                            settings.begin_potential_v,
+                            settings.vertex1_potential_v,
+                            settings.vertex2_potential_v,
+                            settings.begin_potential_v,
+                        )
+                        leg = 0 if index <= 10 else 1 if index <= 30 else 2
+                        start, end = ((0, 10), (10, 30), (30, 40))[leg]
+                        x = vertices[leg] + (vertices[leg + 1] - vertices[leg]) * (
+                            index - start
+                        ) / (end - start)
                     else:
                         x = (
                             settings.begin_potential_v

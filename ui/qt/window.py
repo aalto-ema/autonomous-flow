@@ -347,7 +347,7 @@ class MainWindow(QMainWindow):
             "load-result": "Loading measurement data",
             "refresh-status": "Reading instrument status",
         }
-        active = sorted(self.pending - {"snapshot", "events", "live-points"})
+        active: list[str] = sorted(self.pending - {"snapshot", "events", "live-points"})
         self.activity_label.setText(
             " · ".join(
                 names.get(
@@ -418,10 +418,37 @@ class MainWindow(QMainWindow):
         )
         self.next_page_index = 1
         workspace.addWidget(self.continue_button)
+        if self.client.info["simulation"]:
+            workspace.addWidget(
+                self.button("Connect simulated instruments", self.connect_simulated)
+            )
+
         self.state_details = QLabel()
         self.state_details.setWordWrap(True)
         workspace.addWidget(self.state_details)
         layout.addStretch()
+
+    def connect_simulated(self):
+        client = self.client
+        if not client.info["simulation"]:
+            return
+
+        def connect():
+            snapshot = client.engine.snapshot()
+            if not snapshot.runze_connected:
+                client.runze.connect(port="simulation")
+            if not snapshot.emstat_connected:
+                client.emstat.connect()
+
+        def connected(_):
+            self.go(1)
+            self.reload_sources()
+            self.message.setText(
+                "Simulated instruments connected. Confirm the simulated line contents, then plan an experiment."
+            )
+            self.poll()
+
+        self.run("connect-simulated-instruments", connect, connected)
 
     def _sources(self):
         layout = self.layouts[1]
@@ -518,9 +545,11 @@ class MainWindow(QMainWindow):
         self.port.clear()
         from serial.tools.list_ports import comports
 
-        ports = [p.device for p in comports()]
-        if self.client.info["simulation"]:
-            ports.insert(0, "simulation")
+        ports = (
+            ["simulation"]
+            if self.client.info["simulation"]
+            else [p.device for p in comports()]
+        )
         self.port.addItems(ports)
         if previous:
             self.port.setEditText(previous)
