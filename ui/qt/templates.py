@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import asdict
+from typing import Any
 
 from PySide6.QtWidgets import (
     QComboBox,
@@ -31,10 +32,19 @@ HANDLING = (
 )
 
 
-def read_templates(w):
+def read_templates(w) -> dict[str, dict[str, Any]]:
     path = w.client.root / "experiment-templates.json"
     if not path.exists():
-        return {}
+        # Preserve complete templates saved by the earlier desktop UI.
+        legacy = json.loads(str(w.settings.value("recipes", "{}")))
+        return {
+            name: dict(record[2], sources=record[0], rows=[[name, record[1]]])
+            for name, record in legacy.items()
+            if isinstance(record, list)
+            and len(record) == 3
+            and isinstance(record[2], dict)
+            and "settings" in record[2]
+        }
     data = json.loads(path.read_text())
     if data.get("version") != 1:
         raise ValueError("Unsupported template library version")

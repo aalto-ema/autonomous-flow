@@ -65,6 +65,18 @@ def integer(value, minimum=1, maximum=1000):
     return widget
 
 
+class CurrentPageStack(QStackedWidget):
+    """Use the selected method's natural height, including theme metrics."""
+
+    def sizeHint(self):
+        page = self.currentWidget()
+        return page.sizeHint() if page else super().sizeHint()
+
+    def minimumSizeHint(self):
+        page = self.currentWidget()
+        return page.minimumSizeHint() if page else super().minimumSizeHint()
+
+
 class MethodEditor(QWidget):
     changed = Signal()
     definitions = (
@@ -126,8 +138,7 @@ class MethodEditor(QWidget):
         self.kind = QComboBox()
         self.kind.addItems([d[0] for d in self.definitions])
         layout.addWidget(self.kind)
-        self.pages = QStackedWidget()
-        self.pages.setMaximumHeight(310)
+        self.pages = CurrentPageStack()
         self.pages.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
         )
@@ -136,6 +147,7 @@ class MethodEditor(QWidget):
         for label, cls, fields in self.definitions:
             page = QWidget()
             form = QFormLayout(page)
+            form.setVerticalSpacing(10)
             form.setFieldGrowthPolicy(
                 QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint
             )
@@ -155,6 +167,8 @@ class MethodEditor(QWidget):
             self.pages.addWidget(page)
         self.kind.currentIndexChanged.connect(self.pages.setCurrentIndex)
         self.kind.currentIndexChanged.connect(self.changed.emit)
+
+        self.kind.currentIndexChanged.connect(self.pages.updateGeometry)
 
     def settings(self):
         index = self.kind.currentIndex()
@@ -184,7 +198,10 @@ class RowsModel(QAbstractTableModel):
         return len(self.headers)
 
     def data(self, index, role: int = Qt.ItemDataRole.DisplayRole):
-        if role == Qt.ItemDataRole.DisplayRole and index.isValid():
+        if (
+            role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole)
+            and index.isValid()
+        ):
             return str(self.rows[index.row()][index.column()])
 
     def headerData(self, section, orientation, role: int = Qt.ItemDataRole.DisplayRole):

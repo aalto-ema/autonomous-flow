@@ -55,7 +55,7 @@ QScrollArea { border: none; background: transparent; }
 QTabWidget::pane { border: 0; }
 QTabBar::tab { padding: 9px 16px; }
 QPushButton:focus, QLineEdit:focus, QComboBox:focus { border: 2px solid #467ac5; }
-QToolBar { spacing: 4px; border: none; }
+QToolBar { spacing: 4px; border: none; background: white; }
 QProgressBar { max-height: 18px; border: 0; text-align: center; }
 QProgressBar::chunk { background: #467ac5; }
 """

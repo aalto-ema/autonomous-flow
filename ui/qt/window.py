@@ -9,6 +9,7 @@ from matplotlib.figure import Figure
 from PySide6.QtCore import QSettings, QSize, QSortFilterProxyModel, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -192,10 +193,10 @@ class MainWindow(QMainWindow):
         for row, symbol in enumerate(
             (
                 "complete",
-                "select",
                 "prepare",
                 "measure",
                 "flow",
+                "select",
                 "rinse_cell",
                 "aspirate",
                 "wait",
@@ -203,19 +204,21 @@ class MainWindow(QMainWindow):
         ):
             self.navigation.item(row).setIcon(icon(symbol))
         self.navigation.setAccessibleName("Workspace navigation")
-        self.navigation.setMaximumWidth(180)
+        self.navigation.setFixedWidth(180)
         self.navigation.setMinimumWidth(152)
         split.addWidget(self.navigation)
         self.pages = QStackedWidget()
         split.addWidget(self.pages)
+        split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
+        split.setSizes([180, 1200])
         self.layouts: list[QVBoxLayout] = []
         for title in self.page_names:
             content = QWidget()
             content.setObjectName("pageSurface")
             layout = QVBoxLayout(content)
             self.layouts.append(layout)
-            layout.setContentsMargins(24, 20, 24, 20)
+            layout.setContentsMargins(16, 16, 16, 16)
             layout.setSpacing(14)
             heading = QLabel(title)
             heading.setStyleSheet("font-size:26px; font-weight:650;")
@@ -841,7 +844,7 @@ class MainWindow(QMainWindow):
         self.experiment_tabs = QTabWidget()
         outer.addWidget(self.experiment_tabs, 1)
         sections = []
-        for title in ("1  Recipe", "2  Measurement", "3  Review & run"):
+        for title in ("1  Recipe", "2  Measurement", "3  Review and run"):
             page = QWidget()
             section = QVBoxLayout(page)
             self.experiment_tabs.addTab(page, title)
@@ -868,6 +871,7 @@ class MainWindow(QMainWindow):
         group = self.group("Measurement method", layout)
         self.method = MethodEditor()
         protocol_row = QHBoxLayout()
+        self.protocol_columns = protocol_row
         group.addLayout(protocol_row)
         protocol_row.addWidget(self.method, 1, Qt.AlignmentFlag.AlignTop)
         self.method.changed.connect(self.invalidate_plan)
@@ -942,11 +946,11 @@ class MainWindow(QMainWindow):
         group.addWidget(self.queue)
         row = QHBoxLayout()
         group.addLayout(row)
-        row.addWidget(self.button("Add experiment", self.add_queue))
+        row.addWidget(self.button("Add mixture", self.add_queue))
         row.addWidget(self.button("Duplicate", self.duplicate_queue))
-        row.addWidget(self.button("Create series…", self.create_series))
+        row.addWidget(self.button("Series…", self.create_series))
         row.addWidget(self.button("Remove", self.remove_queue))
-        row.addWidget(self.button("Undo removal", self.undo_queue))
+        row.addWidget(self.button("Undo", self.undo_queue))
         self.queue.itemChanged.connect(self.invalidate_plan)
         self.queue.setAccessibleName("Experiment recipe queue")
         self.plan_button = self.button(
@@ -1083,6 +1087,23 @@ class MainWindow(QMainWindow):
                         else "fractions exceed 100%"
                     )
                 )
+                item = self.queue.item(r, 0)
+                if item:
+                    composition = (
+                        ", ".join(
+                            f"{entry.source_config_key} {cast(QDoubleSpinBox, self.queue.cellWidget(r, col)).value():.1%}"
+                            for col, entry in enumerate(self.variable_stocks, 1)
+                            if self.queue.cellWidget(r, col) is not None
+                        )
+                        or "water only"
+                    )
+                    description = f"{self.method.kind.currentText()} · {composition} · {self.workflow.currentText()} · {self.count.value() if self.workflow.currentIndex() == 0 else 1} measurements"
+                    item.setToolTip(description)
+                    if item.text() == item.data(Qt.ItemDataRole.UserRole):
+                        blocked = self.queue.blockSignals(True)
+                        item.setData(Qt.ItemDataRole.UserRole, description)
+                        item.setText(description)
+                        self.queue.blockSignals(blocked)
                 context = getattr(self, "stroke_context", None)
                 if (
                     context
@@ -1162,6 +1183,9 @@ class MainWindow(QMainWindow):
                 f"{self.method.kind.currentText()} · {self.workflow.currentText()} · sample {row + 1}"
             ),
         )
+        item = self.queue.item(row, 0)
+        if item:
+            item.setData(Qt.ItemDataRole.UserRole, item.text())
         self.fill_queue(row)
         self.invalidate_plan()
 
@@ -1273,6 +1297,7 @@ class MainWindow(QMainWindow):
             self.message.setText("This session has reached its limit of 20 proposals.")
             return
         from dataclasses import asdict
+
         from analysis.proposals import propose
         from storage.experiment_repository import ExperimentRepository
 
@@ -1283,29 +1308,40 @@ class MainWindow(QMainWindow):
         dialog = QDialog(self)
         dialog.setWindowTitle("Suggest next mixture")
         layout = QVBoxLayout(dialog)
-        self.note(layout, "Objective: maximize mean scan maximum current. Only compatible completed measurements with the same method, stocks and protocol are used. Suggestions must pass delivery review.")
-        form = QFormLayout(); layout.addLayout(form)
+        self.note(
+            layout,
+            "Objective: maximize mean scan maximum current. Only compatible completed measurements with the same method, stocks and protocol are used. Suggestions must pass delivery review.",
+        )
+        form = QFormLayout()
+        layout.addLayout(form)
         fields = []
         for entry in self.variable_stocks:
             row = QHBoxLayout()
             low = number(0, 0, 100, 2, " %")
             high = number(100, 0, 100, 2, " %")
-            row.addWidget(QLabel("Min")); row.addWidget(low)
-            row.addWidget(QLabel("Max")); row.addWidget(high)
+            row.addWidget(QLabel("Min"))
+            row.addWidget(low)
+            row.addWidget(QLabel("Max"))
+            row.addWidget(high)
             form.addRow(entry.source_config_key, row)
             fields.append((low, high))
         error = self.note(layout, "")
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        layout.addWidget(buttons); buttons.rejected.connect(dialog.reject)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        layout.addWidget(buttons)
+        buttons.rejected.connect(dialog.reject)
+
         def accept_bounds():
             if any(low.value() > high.value() for low, high in fields):
                 error.setText("Each minimum must be no greater than its maximum.")
             else:
                 dialog.accept()
+
         buttons.accepted.connect(accept_bounds)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        bounds = [(low.value()/100, high.value()/100) for low, high in fields]
+        bounds = [(low.value() / 100, high.value() / 100) for low, high in fields]
         fixed = {
             e.source_stock_id: e.locked_fraction
             for e in self.configuration.entries
@@ -1936,19 +1972,10 @@ class MainWindow(QMainWindow):
             self, "Export displayed live data", "live.csv", "CSV (*.csv)"
         )
         if path:
-            import csv
-
-            try:
-                with open(path, "w", newline="") as stream:
-                    writer = csv.writer(stream)
-                    writer.writerow(["series", "x", "current_uA", "simulation"])
-                    for label, x, y in self.plot_series.values():
-                        writer.writerows(
-                            (label, a, b, self.client.info["simulation"])
-                            for a, b in zip(x, y)
-                        )
-            except OSError as error:
-                self.message.setText(str(error))
+            series = [
+                (label, tuple(x), tuple(y)) for label, x, y in self.plot_series.values()
+            ]
+            self.write_curve_csv(path, series)
 
     def export_curve(self):
         if self._last_measurement is None:
@@ -1957,28 +1984,31 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(
             self, "Export loaded curve", "measurement.csv", "CSV (*.csv)"
         )
-        if not path:
-            return
+        if path:
+            series = [
+                (f"{m.file_name} · {s.label}", s.x_values, s.currents_ua)
+                for m in self.loaded_curves
+                for s in m.series
+            ]
+            self.write_curve_csv(path, series)
+
+    def write_curve_csv(self, path, series):
         import csv
 
-        try:
-            with open(path, "w", newline="") as f:
-                writer = csv.writer(f)
+        simulation = self.client.info["simulation"]
+
+        def write():
+            with open(path, "w", newline="") as stream:
+                writer = csv.writer(stream)
                 writer.writerow(["series", "x", "current_uA", "simulation"])
-                for m in self.loaded_curves:
-                    for s in m.series:
-                        writer.writerows(
-                            (
-                                f"{m.file_name} · {s.label}",
-                                x,
-                                y,
-                                self.client.info["simulation"],
-                            )
-                            for x, y in zip(s.x_values, s.currents_ua)
-                        )
-            self.message.setText("Curve exported to " + path)
-        except OSError as error:
-            QMessageBox.warning(self, "Export failed", str(error))
+                for label, x, y in series:
+                    writer.writerows((label, a, b, simulation) for a, b in zip(x, y))
+
+        self.run(
+            "export-csv",
+            write,
+            lambda _: self.message.setText("Curve exported to " + path),
+        )
 
     def _maintenance(self):
         layout = self.layouts[5]
@@ -2076,7 +2106,7 @@ class MainWindow(QMainWindow):
         outer.addWidget(tabs, 1)
         pump_page = QWidget()
         layout = QVBoxLayout(pump_page)
-        tabs.addTab(pump_page, "Pump & valve")
+        tabs.addTab(pump_page, "Pump and valve")
         stage_page = QWidget()
         stage_layout = QVBoxLayout(stage_page)
         if stages:
@@ -2493,6 +2523,18 @@ class MainWindow(QMainWindow):
             lambda: self.client.request("call", "engine", "abort").result(timeout=8),
             stopped,
         )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "protocol_columns"):
+            self.protocol_columns.setDirection(
+                QBoxLayout.Direction.TopToBottom
+                if self.width() < 1200
+                else QBoxLayout.Direction.LeftToRight
+            )
+        if hasattr(self, "apparatus"):
+            # Keep current action and telemetry while freeing the small-screen plot.
+            self.apparatus.diagram.setVisible(self.height() >= 820)
 
     def closeEvent(self, event):
         if getattr(self, "_closed_ready", False):

@@ -24,7 +24,7 @@ def build_setup(w):
     layout.addWidget(tabs, 1)
     sources = QWidget()
     source_layout = QVBoxLayout(sources)
-    tabs.addTab(sources, "Bottles & stocks")
+    tabs.addTab(sources, "Bottles and stocks")
     w.note(
         source_layout,
         "Assign a stock to each bottle. Usable volume is an operator-entered recipe allowance after reserving priming and cleaning liquid; it is shared by bottles using the same stock.",
@@ -197,7 +197,11 @@ def populate_sources(w, assignments, states, allowances, stocks):
         second.addWidget(QLabel("Usable for recipes"))
         volume = number(0, -1, 100000, 2, " mL")
         volume.setSpecialValueText("Not tracked")
-        remaining = allowances.get(entry.source_stock_id)
+        remaining = (
+            allowances.get(entry.source_stock_id)
+            if p.key == "water" or entry.source_stock_id is not None
+            else None
+        )
         volume.setValue(max(0, remaining) if remaining is not None else -1)
         volume.setAccessibleName(f"Usable volume for {p.label}")
         volume.setToolTip(

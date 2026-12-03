@@ -43,9 +43,14 @@ def build_results(w):
     w.results_filter = QSortFilterProxyModel(w)
     w.results_filter.setSourceModel(w.result_model)
     w.result_table.setModel(w.results_filter)
-    for col in (0, 1, 3):
+    for col in (0, 1, 3, 5):
         w.result_table.setColumnHidden(col, True)
     w.result_table.setMinimumWidth(240)
+    w.result_table.horizontalHeader().setStretchLastSection(False)
+    w.result_table.horizontalHeader().setSectionResizeMode(
+        2, w.result_table.horizontalHeader().ResizeMode.Stretch
+    )
+    w.result_table.setColumnWidth(4, 85)
     left.addWidget(w.result_table, 1)
     w.result_offset = 0
     pages = QHBoxLayout()
@@ -92,7 +97,7 @@ def build_results(w):
     actions.addWidget(w.button("Export bundle…", w.export_bundle, control=True))
     details = QWidget()
     detail = QVBoxLayout(details)
-    tabs.addTab(details, "Conditions & analysis")
+    tabs.addTab(details, "Conditions and analysis")
     w.loaded_note = w.note(
         detail,
         "Select a measurement to view its curve. Multi-select rows to compare compatible measurements.",
