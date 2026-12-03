@@ -45,10 +45,11 @@ def main():
     if options.simulate:
         import os
 
-        os.environ.setdefault("AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S", "0.45")
-        os.environ.setdefault("AUTONOMOUS_FLOW_SIMULATION_POINT_DELAY_S", "0.08")
+        os.environ.setdefault("AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S", "4.5")
+        os.environ.setdefault("AUTONOMOUS_FLOW_SIMULATION_POINT_DELAY_S", "0.8")
     from PySide6.QtCore import QEventLoop, Qt
     from PySide6.QtWidgets import QProgressDialog
+
     from ui.qt.widgets import Tasks
 
     progress = QProgressDialog(

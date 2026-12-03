@@ -145,6 +145,7 @@ class ExperimentEngine:
 
             self.runze = SimulatedRunzeController(plumbing=self.plumbing)
             instrument = SimulatedEmStat()
+            instrument.solution_provider = self._simulation_solution
         else:
             from adapters.palmsens_worker import PalmSensWorker
 
@@ -174,19 +175,55 @@ class ExperimentEngine:
             "engine": self,
         }
 
+        if simulate:
+            import os
+
+            pace_file = self.root / "simulation-pacing.json"
+            self.simulation_speed = (
+                "slow"
+                if os.environ.get("AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S") == "4.5"
+                else "fast"
+            )
+            if pace_file.exists():
+                try:
+                    speed = json.loads(pace_file.read_text())["speed"]
+                    self.configure_simulation(speed=speed)
+                except (ValueError, KeyError, TypeError):
+                    logger.warning(
+                        "Invalid saved simulation pacing; using environment defaults"
+                    )
+
+    def _simulation_solution(self):
+        prepared = self.experiment.prepared_mixture
+        if prepared is None:
+            return [("Demonstration redox couple", 0.001)]
+        water_id = self.repository.water_substance().id
+        return [
+            (c.substance_label, c.concentration_mol_l)
+            for c in prepared.plan.substance_concentrations
+            if c.substance_id != water_id
+        ]
+
     def configure_simulation(self, *, speed="realistic", fail_next_transfer=False):
         if not self.simulation:
             raise ValueError("Simulation controls cannot change real instruments.")
-        if speed not in {"realistic", "fast"}:
-            raise ValueError("Choose realistic or fast simulation pacing.")
+        pacing = {
+            "fast": (0.002, 0.005),
+            "realistic": (0.45, 0.08),
+            "slow": (4.5, 0.8),
+            "very_slow": (9.0, 1.6),
+        }
+        if speed not in pacing:
+            raise ValueError("Choose fast, realistic, slow or very_slow pacing.")
         import os
 
-        os.environ["AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S"] = (
-            "0.45" if speed == "realistic" else "0.002"
-        )
-        os.environ["AUTONOMOUS_FLOW_SIMULATION_POINT_DELAY_S"] = (
-            "0.08" if speed == "realistic" else "0.005"
-        )
+        os.environ["AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S"] = str(pacing[speed][0])
+        os.environ["AUTONOMOUS_FLOW_SIMULATION_POINT_DELAY_S"] = str(pacing[speed][1])
+        self.simulation_speed = speed
+        pace_file = self.root / "simulation-pacing.json"
+        temporary = pace_file.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"speed": speed}))
+        temporary.replace(pace_file)
         if fail_next_transfer:
             if not self.runze.connected:
                 raise ValueError("Connect the simulated pump before arming a failure.")
@@ -226,13 +263,24 @@ class ExperimentEngine:
         return True
 
     def configure_plumbing(self, payload):
-        if self.runze.connected or self.emstat.connected or self.experiment.busy:
-            raise ValueError("Disconnect both instruments before changing plumbing.")
+        if self.experiment.busy or self.emstat.busy or self.runze.busy:
+            raise ValueError(
+                "Finish or stop the active operation before changing plumbing."
+            )
+        if not self.simulation and (self.runze.connected or self.emstat.connected):
+            raise ValueError(
+                "Disconnect both instruments before changing physical plumbing."
+            )
         if self.experiment.snapshot.workflow_phase not in {"ready", "inactive"}:
             raise ValueError(
                 "Complete recovery and clear any prepared mixture before changing plumbing."
             )
         profile = parse_plumbing(payload)
+        if self.simulation:
+            if self.runze.connected:
+                self.runze.disconnect()
+            if self.emstat.connected:
+                self.emstat.disconnect()
         current = self.repository.load_current_source_configuration()
         previous = {p.number: p for p in self.plumbing.liquid_sources}
         assignments = {e.selector_port: e for e in current.entries}

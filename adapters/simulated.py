@@ -1,9 +1,9 @@
 """Deterministic instrument simulation, using the production fluidics code."""
 
+import hashlib
 import math
 import os
 import threading
-import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import cast
@@ -21,9 +21,71 @@ from runze.sy01b import SY01B
 
 def simulation_delay(variable, default):
     value = float(os.environ.get(variable, str(default)))
-    if not math.isfinite(value) or value < 0 or value > 5:
-        raise ValueError(f"{variable} must be between 0 and 5 seconds")
+    if not math.isfinite(value) or value < 0 or value > 30:
+        raise ValueError(f"{variable} must be between 0 and 30 seconds")
     return value
+
+
+def simulation_axis(settings):
+    """Respect potential vertices and sampling settings, capped for UI training."""
+    if hasattr(settings, "run_time_s"):
+        count = min(
+            5000, max(2, math.ceil(settings.run_time_s / settings.interval_time_s) + 1)
+        )
+        return [(i * settings.run_time_s / (count - 1), 1) for i in range(count)]
+    vertices = (
+        (
+            settings.begin_potential_v,
+            settings.vertex1_potential_v,
+            settings.vertex2_potential_v,
+            settings.begin_potential_v,
+        )
+        if hasattr(settings, "vertex1_potential_v")
+        else (settings.begin_potential_v, settings.end_potential_v)
+    )
+    points = []
+    for a, b in zip(vertices, vertices[1:]):
+        count = min(1600, max(1, math.ceil(abs(b - a) / settings.step_potential_v)))
+        direction = 1 if b >= a else -1
+        if not points:
+            points.append((a, direction))
+        points.extend((a + (b - a) * i / count, direction) for i in range(1, count + 1))
+    return points
+
+
+def simulated_current(settings, x, direction, solution, *, time_s=0, scan=0):
+    """Illustrative response, not a predictor of the named substances' chemistry.
+
+    CA uses diffusion-like t^-1/2 decay plus double-layer charging; CV has
+    direction-dependent oxidation/reduction peaks and scan-rate scaling.
+    Concentrations are mol/L, potential V, current microampere.
+    """
+    ca = hasattr(settings, "run_time_s")
+    rate = getattr(settings, "scan_rate_v_per_s", 0.1)
+    potential = settings.potential_v if ca else x
+    current = (
+        1.2 * math.exp(-time_s / 0.08) * potential
+        if ca
+        else 0.35 * direction * rate / 0.1
+    )
+    for label, concentration in solution:
+        signature = int.from_bytes(hashlib.sha256(label.encode()).digest()[:2], "big")
+        midpoint = -0.12 + 0.24 * (signature / 65535)
+        amplitude = max(0, concentration) / 0.001 * (7 + signature % 5)
+        if ca:
+            drive = math.tanh((potential - midpoint) / 0.09)
+            current += amplitude * drive / math.sqrt(time_s + 0.05)
+        else:
+            peak = midpoint + (0.045 if direction > 0 else -0.045)
+            width = 0.055 + 0.012 * math.sqrt(rate / 0.1)
+            current += (
+                direction
+                * amplitude
+                * math.sqrt(rate / 0.1)
+                * math.exp(-0.5 * ((potential - peak) / width) ** 2)
+            )
+    # Small deterministic baseline ripple; no random global state.
+    return current + 0.015 * math.sin(31 * x + scan)
 
 
 class SimulatedSyringe(SY01B):
@@ -70,13 +132,19 @@ class SimulatedSyringe(SY01B):
             raise RuntimeError("Simulated serial failure after partial movement")
         self.trace.append((self.position, position, self.valve_state, self.rpm))
         self.position = position
-        time.sleep(simulation_delay("AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S", 0.002))
+        if self._stopped.wait(
+            simulation_delay("AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S", 0.002)
+        ):
+            raise RuntimeError(
+                "Simulated transfer stopped; inspect simulated liquid state"
+            )
         return RawRunzeReply(b"", 0, 0, 0, 0)
 
     def synchronize_syringe_position(self, *, wait=True):
         return RawRunzeReply(b"", 0, 0, 0, 0)
 
     def reset_syringe(self, wait=True):
+        self._stopped.clear()
         self.position = 0
         return RawRunzeReply(b"", 0, 0, 0, 0)
 
@@ -127,6 +195,7 @@ class SimulatedRunzeController(RunzeController):
 
 class SimulatedEmStat(EmStat4S):
     def __init__(self):
+        self.solution_provider = lambda: [("Demonstration redox couple", 0.001)]
         self._connected = False
         self._active = False
         self._stop = threading.Event()
@@ -204,45 +273,29 @@ class SimulatedEmStat(EmStat4S):
                 if ca
                 else "linear_sweep_voltammetry"
             )
+            solution = tuple(self.solution_provider())
+            points = simulation_axis(settings)
             for scan in range(count):
                 xs = []
                 ys = []
-                for index in range(41):
-                    if self._stop.wait(
+                for x, direction in points:
+                    delay = (
                         simulation_delay(
                             "AUTONOMOUS_FLOW_SIMULATION_POINT_DELAY_S", 0.005
                         )
-                    ):
+                        * 41
+                        / max(41, len(points))
+                    )
+                    if self._stop.wait(delay):
                         raise MeasurementAbortedError(None, measurement_type=kind)
-                    if hasattr(settings, "run_time_s"):
-                        x = index * settings.run_time_s / 40
-                    elif cv:
-                        vertices = (
-                            settings.begin_potential_v,
-                            settings.vertex1_potential_v,
-                            settings.vertex2_potential_v,
-                            settings.begin_potential_v,
-                        )
-                        leg = 0 if index <= 10 else 1 if index <= 30 else 2
-                        start, end = ((0, 10), (10, 30), (30, 40))[leg]
-                        x = vertices[leg] + (vertices[leg + 1] - vertices[leg]) * (
-                            index - start
-                        ) / (end - start)
-                    else:
-                        x = (
-                            settings.begin_potential_v
-                            + (
-                                getattr(
-                                    settings,
-                                    "end_potential_v",
-                                    getattr(settings, "vertex1_potential_v", 1),
-                                )
-                                - settings.begin_potential_v
-                            )
-                            * index
-                            / 40
-                        )
-                    y = 10 * math.exp(-(((index - 25) / 8) ** 2)) + (scan + 1) * 0.2
+                    y = simulated_current(
+                        settings,
+                        x,
+                        direction,
+                        solution,
+                        time_s=x if ca else 0,
+                        scan=scan,
+                    )
                     xs.append(x)
                     ys.append(y)
                     if on_data:
@@ -251,7 +304,9 @@ class SimulatedEmStat(EmStat4S):
                     Curve(f"Scan {scan + 1}", Array(tuple(xs)), Array(tuple(ys)))
                 )
             m = PortableMeasurement(
-                tuple(curves), "Simulated measurement", datetime.now(UTC)
+                tuple(curves),
+                "Simulated illustrative electrochemistry",
+                datetime.now(UTC),
             )
             return PortableMeasurement(
                 m.curves, m.title, m.timestamp, simulated_bytes(m)
