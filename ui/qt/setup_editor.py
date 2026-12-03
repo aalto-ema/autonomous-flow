@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QDoubleSpinBox,
     QComboBox,
+    QHeaderView,
+    QPushButton,
 )
 from config.plumbing_profile import parse_plumbing
 
@@ -19,11 +21,11 @@ class SetupEditor(QDialog):
     def __init__(self, profile, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Connected ports")
-        self.resize(800, 650)
+        self.resize(900, 720)
         self.payload = asdict(profile)
         layout = QVBoxLayout(self)
         note = QLabel(
-            "Match the selector ports to the physical tubing. Disconnect instruments first. Saving clears bottle assignments and requires reconnection and tube inspection."
+            "Match the selector ports to the physical tubing. Disconnect instruments first. Saving preserves unchanged bottle assignments; changed routes need inspection and requires reconnection and tube inspection."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -78,7 +80,21 @@ class SetupEditor(QDialog):
             for col, w in enumerate((role, name, volume), 1):
                 self.table.setCellWidget(row, col, w)
             self.rows.append((role, name, volume, port))
-        self.table.resizeColumnsToContents()
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(0, 50)
+        self.table.verticalHeader().hide()
+        add = QPushButton("Add source on next free port")
+        def add_source():
+            for row, (role, label, volume, _) in enumerate(self.rows):
+                if role.currentText() == "Unused":
+                    role.setCurrentText("Stock bottle")
+                    label.setText(f"Stock bottle {row + 1}")
+                    self.table.setCurrentCell(row, 2)
+                    label.setFocus()
+                    return
+            self.error.setText("All 10 ports are assigned. Free a compatible port first.")
+        add.clicked.connect(add_source)
+        layout.addWidget(add)
         layout.addWidget(self.table)
         self.error = QLabel()
         self.error.setWordWrap(True)

@@ -183,8 +183,12 @@ class ExperimentEngine:
             )
         profile = parse_plumbing(payload)
         current = self.repository.load_current_source_configuration()
+        previous = {p.number: p for p in self.plumbing.liquid_sources}
+        assignments = {e.selector_port: e for e in current.entries}
         entries = tuple(
-            SourceConfigurationEntry(p.number, p.key, None, p.key == "water")
+            assignments[p.number]
+            if previous.get(p.number) == p and p.number in assignments
+            else SourceConfigurationEntry(p.number, p.key, None, p.key == "water")
             for p in profile.liquid_sources
         )
         self.repository.replace_current_source_configuration(
