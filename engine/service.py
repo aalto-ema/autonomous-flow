@@ -174,6 +174,25 @@ class ExperimentEngine:
             "engine": self,
         }
 
+    def prepare_simulation_example(self):
+        if not self.simulation:
+            raise ValueError("Examples can initialise bottles only in Simulation mode.")
+        if self.experiment.snapshot.workflow_phase not in {"ready", "inactive"}:
+            raise ValueError("Finish or recover the current experiment before loading an example.")
+        if not self.runze.connected:
+            self.runze.connect(port="simulation")
+        if not self.emstat.connected:
+            self.emstat.connect()
+        current = self.repository.load_current_source_configuration()
+        self.experiment.replace_source_configuration(
+            entries=tuple(SourceConfigurationEntry(p.number, p.key, None, p.key == "water") for p in self.plumbing.liquid_sources),
+            expected_revision=current.revision,
+        )
+        water = next(p for p in self.plumbing.liquid_sources if p.key == "water")
+        self.experiment.set_source_line_state(selector_port=water.number, status="air_filled")
+        self.repository.record_recipe_allowance(stock_id=None, volume_ml=100)
+        return True
+
     def configure_plumbing(self, payload):
         if self.runze.connected or self.emstat.connected or self.experiment.busy:
             raise ValueError("Disconnect both instruments before changing plumbing.")

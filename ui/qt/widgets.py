@@ -198,3 +198,21 @@ def table(headers):
     view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
     view.horizontalHeader().setStretchLastSection(True)
     return view, model
+
+
+class FractionInput(QDoubleSpinBox):
+    """Store fractions without changing engine precision; edit percentages."""
+    def __init__(self, value=0.1):
+        super().__init__()
+        self.setRange(0, 1)
+        self.setDecimals(6)
+        self.setSingleStep(.01)
+        self.setValue(value)
+        self.setKeyboardTracking(False)
+        self.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+
+    def textFromValue(self, value):
+        return f"{value * 100:.4f}".rstrip("0").rstrip(".") + " %"
+
+    def valueFromText(self, text):
+        return float(text.replace("%", "").strip()) / 100

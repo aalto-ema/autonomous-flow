@@ -52,7 +52,7 @@ from storage.experiment_repository import (
 from ui.qt.apparatus import ApparatusView
 from ui.qt.plot_data import display_points
 from ui.qt.protocol_view import ProtocolLegend, ProtocolView, icon
-from ui.qt.widgets import MethodEditor, Tasks, integer, number, table
+from ui.qt.widgets import MethodEditor, Tasks, integer, number, table, FractionInput
 
 from ui.qt.theme import STYLE, stylesheet
 
@@ -751,7 +751,20 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def _experiments(self):
-        layout = self.layouts[2]
+        outer = self.layouts[2]
+        toolbar = QHBoxLayout()
+        outer.addLayout(toolbar)
+        toolbar.addWidget(self.button("Templates…", self.recall_recipe, control=True))
+        toolbar.addWidget(self.button("Save batch as template…", self.save_recipe))
+        toolbar.addStretch()
+        self.experiment_tabs = QTabWidget()
+        outer.addWidget(self.experiment_tabs, 1)
+        sections = []
+        for title in ("1  Recipe", "2  Measurement", "3  Review & run"):
+            page = QWidget(); section = QVBoxLayout(page)
+            self.experiment_tabs.addTab(page, title)
+            sections.append(section)
+        layout = sections[1]
         self.note(
             layout,
             "Choose a method, enter stock fractions, then review the delivered volumes before starting. Water fills the remaining fraction.",
@@ -802,11 +815,11 @@ class MainWindow(QMainWindow):
         for label, w in [
             ("Workflow", self.workflow),
             ("Measurements per mixture", self.count),
-            ("Displacement between measurements", self.displacement),
-            ("Handling speed (RPM)", self.handling),
+            ("Fresh mixture between measurements", self.displacement),
+            ("Transfer speed (RPM)", self.handling),
             ("Inlet aspiration speed (RPM)", self.inlet_rpm),
             ("Additional source line rinse", self.line_rinse),
-            ("Cell approach speed (RPM)", self.approach),
+            ("Cell loading speed (RPM)", self.approach),
             ("Continuous measurement flow (RPM)", self.flow),
             ("Water distribution", self.water),
             ("Mixing vessel rinse volume", self.rinse),
@@ -831,7 +844,9 @@ class MainWindow(QMainWindow):
         self.workflow.currentIndexChanged.connect(self.protocol_controls)
         self.count.valueChanged.connect(self.protocol_controls)
         self.protocol_controls()
-        group = self.group("2. Experiment queue", layout)
+        layout.addStretch()
+        layout = sections[0]
+        group = self.group("Mixtures to prepare", layout)
         self.note(
             group,
             "Each row prepares one mixture and runs the measurement settings above. Add rows only to compare compositions or repeat a mixture. Measurements per mixture controls repeated measurements on the same preparation.",
@@ -846,18 +861,23 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         group.addLayout(row)
         row.addWidget(self.button("Add experiment", self.add_queue))
-        row.addWidget(self.button("Remove selected", self.remove_queue))
+        row.addWidget(self.button("Duplicate", self.duplicate_queue))
+        row.addWidget(self.button("Create series…", self.create_series))
+        row.addWidget(self.button("Remove", self.remove_queue))
+        row.addWidget(self.button("Undo removal", self.undo_queue))
         self.queue.itemChanged.connect(self.invalidate_plan)
         self.queue.setAccessibleName("Experiment recipe queue")
         self.plan_button = self.button(
             "Review delivery plan", self.build_plan, primary=True
         )
-        row.addWidget(self.plan_button)
-        row.addWidget(self.button("Suggest next recipe…", self.suggest_recipe))
-        row.addWidget(self.button("Save experiment template…", self.save_recipe))
-        row.addWidget(self.button("Use experiment template…", self.recall_recipe))
+        layout.addWidget(self.plan_button)
+        layout.addWidget(self.button("Suggest next mixture…", self.suggest_recipe))
+
         self.proposal_count = 0
         self.fraction_note = self.note(group, "")
+        self.batch_summary = self.note(layout, "One row prepares one fresh mixture.")
+        layout.addStretch()
+        layout = sections[2]
         self.preview, self.preview_model = table(
             [
                 "Experiment",
@@ -869,7 +889,7 @@ class MainWindow(QMainWindow):
                 "Rounding %",
             ]
         )
-        self.preview.setMinimumHeight(190)
+        self.preview.setMinimumHeight(120)
         layout.addWidget(self.preview)
         self.plan_summary = self.note(
             layout, "Review a plan to see exact step rounding and total liquid usage."
@@ -889,7 +909,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.discard)
         self.protocol_preview = ProtocolView()
         layout.addWidget(self.protocol_preview)
-        stages = self.group("Individual experiment stages (advanced)", layout)
+        stages = self.group("Individual stages from reviewed recipe", self.layouts[6])
         self.note(
             stages,
             "These actions use the selected reviewed recipe. Prime, prepare, measure, then clean. The engine checks prerequisites.",
@@ -1008,7 +1028,10 @@ class MainWindow(QMainWindow):
                         validate_minimum_strokes(transfers, context[2], context[3])
                     except (ValueError, RuntimeError) as error:
                         lines.append(str(error))
-            self.fraction_note.setText("    ".join(lines))
+            self.fraction_note.setText("\n".join(lines))
+            if hasattr(self, "batch_summary"):
+                count = self.count.value() if self.workflow.currentIndex() == 0 else 1
+                self.batch_summary.setText(f"{self.queue.rowCount()} fresh preparations × {count} measurements = {self.queue.rowCount() * count} measurements. Shared method: {self.method.kind.currentText()} · {self.workflow.currentText()}.")
 
     def update_queue_columns(self):
         if self.configuration is None:
@@ -1024,7 +1047,7 @@ class MainWindow(QMainWindow):
         self.queue.setColumnCount(1 + len(self.variable_stocks))
         self.queue.setHorizontalHeaderLabels(
             ["Experiment name"]
-            + [f"{e.source_config_key} fraction (0–1)" for e in self.variable_stocks]
+            + [f"{e.source_config_key} (%)" for e in self.variable_stocks]
         )
         for r in range(self.queue.rowCount()):
             self.fill_queue(r)
@@ -1034,7 +1057,7 @@ class MainWindow(QMainWindow):
     def fill_queue(self, row):
         for col in range(1, self.queue.columnCount()):
             if self.queue.cellWidget(row, col) is None:
-                w = number(0.1, 0, 1, 6)
+                w = FractionInput()
                 w.valueChanged.connect(self.invalidate_plan)
                 self.queue.setCellWidget(row, col, w)
 
@@ -1053,7 +1076,9 @@ class MainWindow(QMainWindow):
 
     def remove_queue(self):
         if self.queue.currentRow() >= 0:
-            self.queue.removeRow(self.queue.currentRow())
+            row = self.queue.currentRow()
+            self.removed_recipe = (self.queue.item(row, 0).text(), [self.queue.cellWidget(row, c).value() for c in range(1, self.queue.columnCount())])
+            self.queue.removeRow(row)
             self.invalidate_plan()
 
     def recipe_sources(self):
@@ -1078,74 +1103,45 @@ class MainWindow(QMainWindow):
         )
 
     def save_recipe(self):
-        import json
-
-        r = self.queue.currentRow()
-        if r < 0 or self.configuration is None:
-            self.message.setText("Select a recipe row first.")
-            return
-        name, ok = QInputDialog.getText(self, "Save recipe", "Recipe name")
-        if ok and name.strip():
-            recipes = json.loads(str(self.settings.value("recipes", "{}")))
-            recipes[name.strip()] = [
-                self.recipe_sources(),
-                [
-                    cast(QDoubleSpinBox, self.queue.cellWidget(r, c)).value()
-                    for c in range(1, self.queue.columnCount())
-                ],
-            ]
-            from dataclasses import asdict
-
-            recipes[name.strip()].append(
-                {
-                    "method": self.method.kind.currentIndex(),
-                    "settings": asdict(self.method.settings()),
-                    "workflow": self.workflow.currentIndex(),
-                    "handling": {
-                        key: getattr(self, key).value()
-                        for key in (
-                            "count",
-                            "displacement",
-                            "handling",
-                            "approach",
-                            "flow",
-                            "inlet_rpm",
-                            "line_rinse",
-                            "rinse",
-                            "cycles",
-                            "cell_rinse",
-                        )
-                    },
-                    "water": self.water.currentIndex(),
-                }
-            )
-            self.settings.setValue("recipes", json.dumps(recipes))
+        from ui.qt.templates import save_template
+        save_template(self)
 
     def recall_recipe(self):
-        import json
+        from ui.qt.templates import browse_templates
+        browse_templates(self)
 
-        recipes = json.loads(str(self.settings.value("recipes", "{}")))
-        if not recipes or self.configuration is None:
-            self.message.setText("Save a named recipe first.")
+    def duplicate_queue(self):
+        row = self.queue.currentRow()
+        if row < 0:
+            self.message.setText("Select a mixture to duplicate as a fresh preparation.")
             return
-        name, ok = QInputDialog.getItem(
-            self, "Recall recipe", "Recipe", sorted(recipes), 0, False
-        )
-        if ok:
-            sources, values, *options = recipes[name]
-            if tuple(map(tuple, sources)) != self.recipe_sources():
-                self.message.setText("This recipe uses different source assignments.")
-                return
-            if options:
-                parameters = options[0]
-                self.method.kind.setCurrentIndex(parameters["method"])
-                settings_type = self.method.definitions[parameters["method"]][1]
-                self.method.adopt(settings_type(**parameters["settings"]))
-                self.workflow.setCurrentIndex(parameters["workflow"])
-                for key, value in parameters["handling"].items():
-                    getattr(self, key).setValue(value)
-                self.water.setCurrentIndex(parameters["water"])
-            self.append_recipe(name, values)
+        self.append_recipe(self.queue.item(row, 0).text() + " · replicate", [self.queue.cellWidget(row, c).value() for c in range(1, self.queue.columnCount())])
+
+    def undo_queue(self):
+        removed = getattr(self, "removed_recipe", None)
+        if removed and len(removed[1]) == len(self.variable_stocks):
+            self.append_recipe(*removed)
+            self.removed_recipe = None
+
+    def create_series(self):
+        from ui.qt.templates import create_series
+        create_series(self)
+
+    def simulation_example(self, method=0):
+        if not self.client.info["simulation"]:
+            self.message.setText("Switch to Simulation to load example bottles.")
+            return
+        def ready(_):
+            self.reload_sources()
+            self.method.kind.setCurrentIndex(method)
+            self.workflow.setCurrentIndex(0)
+            self.count.setValue(1)
+            self.queue.setRowCount(0)
+            self.add_queue()
+            self.go(2)
+            self.experiment_tabs.setCurrentIndex(1)
+            self.message.setText("Water-only simulation example loaded. Review the method, then choose Review delivery plan on Recipe.")
+        self.call("engine", "prepare_simulation_example", callback=ready)
 
     def append_recipe(self, name, values):
         self.add_queue()
@@ -1334,6 +1330,8 @@ class MainWindow(QMainWindow):
         self.run("estimate-plan", estimate, estimated)
 
     def show_plan(self, plans):
+        self.go(2)
+        self.experiment_tabs.setCurrentIndex(2)
         self.plans = plans
         rows = []
         for i, p in enumerate(plans, 1):
