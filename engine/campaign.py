@@ -1,0 +1,379 @@
+"""Durable, campaign-local adaptive experiments executed by the existing engine."""
+
+import json
+import math
+from dataclasses import asdict, fields
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from analysis.campaigns import TARGET_VERSION, rank_candidates, target_value
+from controllers.experiment_controller import (
+    ExperimentCleanupSettings,
+    _experiment_plan_from_payload,
+    _experiment_plan_to_payload,
+)
+from palmsens.emstat4s import (
+    ChronoamperometrySettings,
+    CyclicVoltammetrySettings,
+    LinearSweepVoltammetrySettings,
+)
+
+METHODS = {
+    "chronoamperometry": ChronoamperometrySettings,
+    "cyclic_voltammetry": CyclicVoltammetrySettings,
+    "linear_sweep_voltammetry": LinearSweepVoltammetrySettings,
+}
+
+
+def load(engine):
+    path = engine.root / "campaign.json"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def save(engine, state):
+    state["updated"] = datetime.now(UTC).isoformat()
+    path = engine.root / "campaign.json"
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(state, indent=2, allow_nan=False))
+    temp.replace(path)
+    archive = engine.root / "campaigns"
+    archive.mkdir(exist_ok=True)
+    destination = archive / (state["id"] + ".json")
+    temp_archive = destination.with_suffix(".tmp")
+    temp_archive.write_text(path.read_text())
+    temp_archive.replace(destination)
+
+
+def validate(engine, spec):
+    spec = json.loads(json.dumps(spec, allow_nan=False))
+    if spec["mode"] not in {"hotspot", "screening", "balanced"}:
+        raise ValueError("Unknown campaign acquisition mode.")
+    if not 1 <= spec["initial_runs"] <= spec["total_runs"] <= 200:
+        raise ValueError(
+            "Choose 1–200 total runs, with at least one initial run and initial ≤ total."
+        )
+    if not all(
+        isinstance(spec[k], int) for k in ("initial_runs", "total_runs", "seed")
+    ):
+        raise ValueError("Run counts and random seed must be integers.")
+    method = METHODS[spec["method"]](**spec["settings"])
+    configuration = engine.experiment.source_configuration
+    variable_stocks = {
+        str(e.source_stock_id)
+        for e in configuration.entries
+        if e.enabled and e.source_stock_id is not None and e.locked_fraction is None
+    }
+    fractions = spec["fractions"]
+    if set(fractions) != variable_stocks:
+        raise ValueError(
+            "Campaign fractions must match all enabled variable stocks. Reload campaign setup after changing bottles."
+        )
+    if any(not math.isfinite(v) or not 0 <= v <= 1 for v in fractions.values()):
+        raise ValueError("Stock fractions must lie between 0 and 1.")
+    if not spec["variables"] or len(spec["variables"]) > 12:
+        raise ValueError("Select 1–12 bounded variables.")
+    keys = set()
+    for var in spec["variables"]:
+        key = var["key"]
+        if key in keys:
+            raise ValueError("Duplicate campaign variable.")
+        keys.add(key)
+        low, high = var["low"], var["high"]
+        if not math.isfinite(low) or not math.isfinite(high) or not low < high:
+            raise ValueError("Each variable needs finite lower < upper bounds.")
+        if key.startswith("fraction:"):
+            if key.split(":")[1] not in variable_stocks or low < 0 or high > 1:
+                raise ValueError(
+                    "Composition bounds must use enabled stocks and stay within 0–100%."
+                )
+        else:
+            if key not in {f.name for f in fields(method)}:
+                raise ValueError(
+                    "Variable is not supported by this measurement method."
+                )
+            var["integer"] = key.endswith("_count")
+            if var["integer"] and (low != int(low) or high != int(high)):
+                raise ValueError("Scan/sweep count bounds must be integers.")
+            for value in (low, high):
+                METHODS[spec["method"]](
+                    **{**spec["settings"], key: int(value) if var["integer"] else value}
+                ) if key not in {
+                    "begin_potential_v",
+                    "vertex1_potential_v",
+                    "vertex2_potential_v",
+                } else None
+    target = spec["target"]
+    if target.get("transform", "signed") not in {"signed", "absolute", "negative"}:
+        raise ValueError("Unknown target current transformation.")
+    if spec["method"] == "chronoamperometry":
+        if target["kind"] != "ca_tail":
+            raise ValueError(
+                "CA campaigns use average current in the final two seconds."
+            )
+        duration_low = next(
+            (v["low"] for v in spec["variables"] if v["key"] == "run_time_s"),
+            method.run_time_s,
+        )
+        if duration_low < 2:
+            raise ValueError(
+                "CA duration must be at least two seconds for this target."
+            )
+    elif (
+        target["kind"] != "current_at_potential"
+        or target.get("branch") not in {"increasing", "decreasing"}
+        or not math.isfinite(target["potential_v"])
+    ):
+        raise ValueError("Choose a finite target potential and scan direction.")
+    fixed = sum(e.locked_fraction or 0 for e in configuration.entries if e.enabled)
+    lower = sum(
+        next(
+            (v["low"] for v in spec["variables"] if v["key"] == f"fraction:{key}"),
+            value,
+        )
+        for key, value in fractions.items()
+    )
+    if fixed + lower > 1 + 1e-10:
+        raise ValueError("Minimum fractions plus fixed components exceed 100%.")
+    spec["fixed_fraction"] = fixed
+    spec["source_revision"] = configuration.revision
+    spec["target"]["version"] = TARGET_VERSION
+    return spec
+
+
+def settings_for(spec, values):
+    settings, fractions = dict(spec["settings"]), dict(spec["fractions"])
+    for var, value in zip(spec["variables"], values):
+        if not var["low"] <= value <= var["high"]:
+            raise ValueError("Candidate exceeds an approved bound.")
+        if var["key"].startswith("fraction:"):
+            fractions[var["key"].split(":")[1]] = value
+        else:
+            settings[var["key"]] = int(value) if var.get("integer") else value
+    method = METHODS[spec["method"]](**settings)
+    target = spec["target"]
+    if target["kind"] == "current_at_potential":
+        bounds = (
+            [
+                method.begin_potential_v,
+                method.vertex1_potential_v,
+                method.vertex2_potential_v,
+            ]
+            if isinstance(method, CyclicVoltammetrySettings)
+            else [method.begin_potential_v, method.end_potential_v]
+        )
+        if not min(bounds) <= target["potential_v"] <= max(bounds):
+            raise ValueError("Target potential is outside this candidate scan window.")
+        if isinstance(method, LinearSweepVoltammetrySettings) and (
+            method.end_potential_v > method.begin_potential_v
+        ) != (target["branch"] == "increasing"):
+            raise ValueError("Target branch does not match the LSV direction.")
+    return method, {int(k): v for k, v in fractions.items()}
+
+
+def build(engine, spec, values, name):
+    method, fractions = settings_for(spec, values)
+    protocol_args = dict(spec["protocol"])
+    protocol_args["cleanup_settings"] = ExperimentCleanupSettings(
+        **protocol_args["cleanup_settings"]
+    )
+    protocol = engine.experiment.estimate_experiment_protocol(
+        measurement_settings=method, **protocol_args
+    )
+    plan = engine.experiment.build_experiment_plan(
+        variable_source_fractions=fractions, protocol=protocol, measurement_name=name
+    )
+    engine.validate_transfer_plan(plan)
+    engine.check_recipe_allowances((plan,))
+    total = sum(t.nominal_volume_ml for t in plan.mixture_transfers)
+    commanded = {
+        str(source.source_stock_id): sum(
+            t.nominal_volume_ml
+            for t in plan.mixture_transfers
+            if t.source_config_key == source.source_config_key
+        )
+        / total
+        for source in plan.sources
+        if source.source_stock_id is not None
+    }
+    for var in spec["variables"]:
+        if var["key"].startswith("fraction:"):
+            actual = commanded[var["key"].split(":")[1]]
+            if not var["low"] <= actual <= var["high"]:
+                raise ValueError(
+                    "Motor-step rounding would put a commanded fraction outside its campaign bounds."
+                )
+    return plan
+
+
+def signature(plan):
+    return json.dumps(
+        [
+            [
+                (t.source_config_key, t.syringe_steps, t.liquid_stroke_count)
+                for t in plan.mixture_transfers
+            ],
+            asdict(plan.measurement_settings),
+        ],
+        sort_keys=True,
+    )
+
+
+def choose(engine, state):
+    spec = state["spec"]
+    seen = {r["signature"] for r in state["records"]}
+    initial = len(state["records"]) < spec["initial_runs"]
+    error = "No unused feasible candidate."
+    for values, mean, uncertainty in rank_candidates(
+        spec["variables"],
+        state["records"],
+        seed=spec["seed"] + len(state["records"]),
+        mode=spec["mode"],
+        initial=initial,
+    ):
+        try:
+            name = f"BO {state['id']} · {len(state['records']) + 1}"
+            plan = build(engine, spec, values, name)
+            key = signature(plan)
+            if key in seen:
+                continue
+            return {
+                "values": values,
+                "predicted": mean,
+                "uncertainty": uncertainty,
+                "phase": "initial" if initial else "adaptive",
+                "signature": key,
+                "name": name,
+                "plan": _experiment_plan_to_payload(plan),
+            }
+        except (ValueError, RuntimeError) as exc:
+            error = str(exc)
+    raise ValueError("No feasible, unused candidate within the limits: " + error)
+
+
+def record(engine, state):
+    active = state["active"]
+    matches = [
+        (r, m)
+        for r in engine.experiment.list_saved_experiment_runs(search=state["id"])
+        for m in r.measurements
+        if m.measurement_name == active["name"]
+    ]
+    plan = _experiment_plan_from_payload(active["plan"])
+    if len(matches) != plan.measurement_count or any(
+        m.status != "completed" for _, m in matches
+    ):
+        raise ValueError(
+            "Campaign acquisition is incomplete; no value was fed to the model."
+        )
+    values = []
+    for run, measurement in matches:
+        loaded = engine.experiment.load_saved_experiment_measurement(
+            run=run, measurement=measurement
+        )
+        values.append(
+            target_value(
+                loaded.series, plan.measurement_settings, state["spec"]["target"]
+            )
+        )
+    state["records"].append(
+        {k: v for k, v in active.items() if k != "plan"}
+        | {
+            "target": sum(values) / len(values),
+            "measurement_ids": [m.measurement_id for _, m in matches],
+            "mixture_id": matches[0][0].mixture_id,
+            "settings": asdict(plan.measurement_settings),
+            "commanded_volumes_ml": {
+                t.source_config_key: t.nominal_volume_ml for t in plan.mixture_transfers
+            },
+        }
+    )
+    state["active"] = None
+    save(engine, state)
+
+
+def run(engine, spec=None, *, resume=False):
+    old = load(engine)
+    if resume:
+        if not old or old["status"] in {"completed", "failed", "stopped"}:
+            raise ValueError("There is no resumable campaign.")
+        state = old
+    else:
+        if old and old["status"] not in {"completed", "failed", "stopped"}:
+            raise ValueError(
+                "Resume or finish the existing campaign before creating another."
+            )
+        spec = validate(engine, spec)
+        if engine.experiment.snapshot.workflow_phase not in {"ready", "inactive"}:
+            raise ValueError(
+                "Finish recovery/cleanup and clear the prepared mixture first."
+            )
+        state = {
+            "id": uuid4().hex[:12],
+            "spec": spec,
+            "records": [],
+            "active": None,
+            "status": "running",
+            "message": "Starting a fresh campaign; no historical observations are used.",
+        }
+        save(engine, state)
+    engine._pause.clear()
+    engine._abort.clear()
+    try:
+        if (
+            state["spec"]["source_revision"]
+            != engine.experiment.source_configuration.revision
+        ):
+            raise ValueError(
+                "Source assignments changed. Start a new campaign with the new setup."
+            )
+        state["status"] = "running"
+        save(engine, state)
+        while len(state["records"]) < state["spec"]["total_runs"]:
+            if engine._abort.is_set():
+                state["status"] = "stopped"
+                break
+            if engine._pause.is_set():
+                state["status"] = "paused"
+                break
+            if state["active"] is None:
+                state["active"] = choose(engine, state)
+                state["active"]["execution"] = "selected"
+                save(engine, state)
+            active = state["active"]
+            workflow = engine.experiment.snapshot
+            if active["execution"] == "selected":
+                plan = _experiment_plan_from_payload(active["plan"])
+                active["execution"] = "running"
+                save(engine, state)  # Durable intent precedes hardware commands.
+                engine.run_queue(plans=(plan,), _preserve_signals=True)
+            elif workflow.manual_play_state == "paused":
+                engine.run_queue(resume=True, _preserve_signals=True)
+            elif (
+                workflow.workflow_phase != "ready"
+                or workflow.manual_play_state != "inactive"
+            ):
+                raise ValueError(
+                    "Interrupted campaign requires hardware/workflow recovery; commands will not be replayed automatically."
+                )
+            workflow = engine.experiment.snapshot
+            if engine._abort.is_set():
+                state["status"] = "stopped"
+                break
+            if workflow.manual_play_state == "paused":
+                state["status"] = "paused"
+                break
+            record(engine, state)
+            state["message"] = (
+                f"Completed {len(state['records'])}/{state['spec']['total_runs']}; updating the campaign model."
+            )
+            save(engine, state)
+        else:
+            state["status"] = "completed"
+            state["message"] = "Campaign run budget reached."
+    except Exception as exc:
+        state["status"] = "stopped" if engine._abort.is_set() else "failed"
+        state["message"] = str(exc)
+        save(engine, state)
+        raise
+    save(engine, state)
+    return state

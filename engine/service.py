@@ -46,6 +46,7 @@ READ_ONLY = frozenset(
         "saved_protocol_for_run",
         "settings_fingerprint",
         "snapshot",
+        "campaign_status",
         "source_fraction_for_concentration",
         "source_line_state_editable",
         "source_setup_identity",
@@ -518,9 +519,20 @@ class ExperimentEngine:
         )
         return result
 
-    def run_queue(self, *, plans=None, resume=False):
-        self._pause.clear()
-        self._abort.clear()
+    def campaign_status(self):
+        from engine.campaign import load
+
+        return load(self)
+
+    def run_campaign(self, *, spec=None, resume=False):
+        from engine.campaign import run
+
+        return run(self, spec, resume=resume)
+
+    def run_queue(self, *, plans=None, resume=False, _preserve_signals=False):
+        if not _preserve_signals:
+            self._pause.clear()
+            self._abort.clear()
         if resume:
             if not self.experiment.resume_manual_play():
                 raise RuntimeError("No paused queue can be resumed")
