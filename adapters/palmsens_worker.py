@@ -206,7 +206,11 @@ class PalmSensWorker:
                 / settings.scan_rate_v_per_s
             )
         try:
-            return self._call(name, timeout=max(30, 1.25 * duration + 30), **kwargs)
+            return self._call(
+                name,
+                timeout=max(30, 1.25 * (duration + settings.conditioning_time_s) + 30),
+                **kwargs,
+            )
         finally:
             self._active = False
 

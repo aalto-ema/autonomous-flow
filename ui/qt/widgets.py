@@ -1,17 +1,19 @@
 import threading
 
-from PySide6.QtCore import QAbstractTableModel, QObject, Qt, Signal
+from PySide6.QtCore import QAbstractTableModel, QObject, QSize, Qt, Signal
 from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QLayout,
     QListView,
     QSizePolicy,
     QSpinBox,
     QStackedWidget,
     QTableView,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -128,6 +130,35 @@ def integer(value, minimum=1, maximum=1000):
     return widget
 
 
+class CurrentPageTabs(QTabWidget):
+    """Let short pages shrink instead of inheriting the longest tab's height."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.currentChanged.connect(lambda _: self.updateGeometry())
+        layout = self.layout()
+        if layout:
+            layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        stack = self.findChild(QStackedWidget)
+        if stack:
+            stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+
+    def sizeHint(self):
+        page = self.currentWidget()
+        size = page.sizeHint() if page else QSize(0, 0)
+        return QSize(
+            max(size.width(), self.tabBar().sizeHint().width()),
+            size.height() + self.tabBar().sizeHint().height() + 24,
+        )
+
+    def minimumSizeHint(self):
+        page = self.currentWidget()
+        size = page.minimumSizeHint() if page else QSize(0, 0)
+        return QSize(
+            size.width() + 12, size.height() + self.tabBar().sizeHint().height() + 24
+        )
+
+
 class CurrentPageStack(QStackedWidget):
     """Use the selected method's natural height, including theme metrics."""
 
@@ -215,7 +246,17 @@ class MethodEditor(QWidget):
                 QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint
             )
             values = {}
-            for key, title, value, minimum, maximum, suffix in fields:
+            for key, title, value, minimum, maximum, suffix in fields + [
+                (
+                    "conditioning_potential_v",
+                    "Pre-measurement pulse potential",
+                    0,
+                    -10,
+                    10,
+                    " V",
+                ),
+                ("conditioning_time_s", "Pulse duration (0 = off)", 0, 0, 3600, " s"),
+            ]:
                 widget = (
                     integer(value, minimum, maximum)
                     if key.endswith("_count")

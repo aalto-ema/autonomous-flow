@@ -52,6 +52,9 @@ from storage.experiment_repository import (
     SourceStockComponentInput,
 )
 from ui.qt.apparatus import ApparatusView
+from ui.qt.conditions import ROLE as CONDITIONS_ROLE
+from ui.qt.conditions import edit_conditions, row_payload, row_settings
+from ui.qt.conditions import summary as condition_summary
 from ui.qt.plot_data import display_points
 from ui.qt.protocol_view import ProtocolLegend, ProtocolView, icon
 from ui.qt.theme import STYLE, stylesheet
@@ -403,7 +406,9 @@ class MainWindow(QMainWindow):
             "load-result": "Loading measurement data",
             "refresh-status": "Reading instrument status",
         }
-        active: list[str] = sorted(self.pending - {"snapshot", "events", "live-points"})
+        active: list[str] = sorted(
+            self.pending - {"snapshot", "events", "live-points", "campaign-status"}
+        )
         self.activity_label.setText(
             " · ".join(
                 names.get(
@@ -426,7 +431,7 @@ class MainWindow(QMainWindow):
             self.activity_delay.start()
 
     def show_slow_activity(self):
-        if self.pending - {"snapshot", "events", "live-points"}:
+        if self.pending - {"snapshot", "events", "live-points", "campaign-status"}:
             self.activity.show()
 
     def toggle_sidebar(self):
@@ -533,7 +538,7 @@ class MainWindow(QMainWindow):
 
     def switch_mode(self):
         if (
-            self.pending - {"snapshot", "events", "live-points"}
+            self.pending - {"snapshot", "events", "live-points", "campaign-status"}
             or self.snapshot
             and self.snapshot.busy
         ):
@@ -903,7 +908,9 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self.button("Templates…", self.recall_recipe, control=True))
         toolbar.addWidget(self.button("Save batch as template…", self.save_recipe))
         toolbar.addStretch()
-        self.experiment_tabs = QTabWidget()
+        from ui.qt.widgets import CurrentPageTabs
+
+        self.experiment_tabs = CurrentPageTabs()
         outer.addWidget(self.experiment_tabs, 1)
         sections = []
         for title in ("1  Recipe", "2  Measurement", "3  Review and run"):
@@ -997,7 +1004,7 @@ class MainWindow(QMainWindow):
         group = self.group("Mixtures to prepare", layout)
         self.note(
             group,
-            "Each row prepares one mixture and runs the measurement settings above. Add rows only to compare compositions or repeat a mixture. Measurements per mixture controls repeated measurements on the same preparation.",
+            "Each row prepares one mixture. Rows use the default Measurement settings unless you assign their own conditions. Repeat all mixtures with new conditions appends a new block and preserves the earlier methods.",
         )
         self.queue = QTableWidget(0, 1)
         self.queue.setShowGrid(False)
@@ -1016,13 +1023,26 @@ class MainWindow(QMainWindow):
         row.addWidget(self.button("Series…", self.create_series))
         row.addWidget(self.button("Remove", self.remove_queue))
         row.addWidget(self.button("Undo", self.undo_queue))
+        conditions_row = QHBoxLayout()
+        group.addLayout(conditions_row)
+        conditions_row.addWidget(
+            self.button("Conditions for selected…", lambda: edit_conditions(self))
+        )
+        conditions_row.addWidget(
+            self.button(
+                "Repeat all with new conditions…",
+                lambda: edit_conditions(self, repeat=True),
+            )
+        )
         self.queue.itemChanged.connect(self.invalidate_plan)
         self.queue.setAccessibleName("Experiment recipe queue")
         self.plan_button = self.button(
             "Review delivery plan", self.build_plan, primary=True
         )
         layout.addWidget(self.plan_button)
-        layout.addWidget(self.button("Suggest next mixture…", self.suggest_recipe))
+        layout.addWidget(
+            self.button("Suggest from past results (manual)…", self.suggest_recipe)
+        )
 
         self.proposal_count = 0
         self.fraction_note = self.note(group, "")
@@ -1040,6 +1060,12 @@ class MainWindow(QMainWindow):
                 "Rounding %",
             ]
         )
+        self.review_methods, self.review_methods_model = table(
+            ["Experiment", "Electrochemical conditions"]
+        )
+        self.review_methods.setMinimumHeight(110)
+        self.review_methods.setMaximumHeight(180)
+        layout.addWidget(self.review_methods)
         self.preview.setMinimumHeight(120)
         self.note(
             layout,
@@ -1166,7 +1192,7 @@ class MainWindow(QMainWindow):
                         )
                         or "water only"
                     )
-                    description = f"{self.method.kind.currentText()} · {composition} · {self.workflow.currentText()} · {self.count.value() if self.workflow.currentIndex() == 0 else 1} measurements"
+                    description = f"{condition_summary(row_settings(self, r))} · {composition} · {self.workflow.currentText()} · {self.count.value() if self.workflow.currentIndex() == 0 else 1} measurements"
                     item.setToolTip(description)
                     if item.text() == item.data(Qt.ItemDataRole.UserRole):
                         blocked = self.queue.blockSignals(True)
@@ -1177,6 +1203,7 @@ class MainWindow(QMainWindow):
                 if (
                     context
                     and self.protocol_parameters() == context[0]
+                    and row_settings(self, r) == context[0]["measurement_settings"]
                     and total <= 1 + 1e-9
                     and self.queue.columnCount() == 1 + len(self.variable_stocks)
                 ):
@@ -1211,7 +1238,7 @@ class MainWindow(QMainWindow):
             if hasattr(self, "batch_summary"):
                 count = self.count.value() if self.workflow.currentIndex() == 0 else 1
                 self.batch_summary.setText(
-                    f"{self.queue.rowCount()} fresh preparations × {count} measurements = {self.queue.rowCount() * count} measurements. Shared method: {self.method.kind.currentText()} · {self.workflow.currentText()}."
+                    f"{self.queue.rowCount()} fresh preparations × {count} measurements = {self.queue.rowCount() * count} measurements. Per-row methods shown in names/tooltips · {self.workflow.currentText()}."
                 )
 
     def update_queue_columns(self):
@@ -1267,6 +1294,7 @@ class MainWindow(QMainWindow):
                     cast(QDoubleSpinBox, self.queue.cellWidget(row, c)).value()
                     for c in range(1, self.queue.columnCount())
                 ],
+                row_payload(self, row),
             )
             self.queue.removeRow(row)
             self.invalidate_plan()
@@ -1315,6 +1343,7 @@ class MainWindow(QMainWindow):
                 cast(QDoubleSpinBox, self.queue.cellWidget(row, c)).value()
                 for c in range(1, self.queue.columnCount())
             ],
+            row_payload(self, row),
         )
 
     def undo_queue(self):
@@ -1348,12 +1377,15 @@ class MainWindow(QMainWindow):
 
         self.call("engine", "prepare_simulation_example", callback=ready)
 
-    def append_recipe(self, name, values):
+    def append_recipe(self, name, values, conditions=None):
         self.add_queue()
         r = self.queue.rowCount() - 1
         cast(QTableWidgetItem, self.queue.item(r, 0)).setText(name)
         for c, value in enumerate(values, 1):
             cast(QDoubleSpinBox, self.queue.cellWidget(r, c)).setValue(float(value))
+        cast(QTableWidgetItem, self.queue.item(r, 0)).setData(
+            CONDITIONS_ROLE, conditions
+        )
         self.queue.selectRow(r)
 
     def suggest_recipe(self):
@@ -1508,6 +1540,7 @@ class MainWindow(QMainWindow):
                     for c, e in enumerate(self.variable_stocks, 1)
                 },
                 cast(QTableWidgetItem, self.queue.item(r, 0)).text(),
+                row_settings(self, r),
             )
             for r in range(self.queue.rowCount())
         )
@@ -1565,6 +1598,12 @@ class MainWindow(QMainWindow):
                         f"{t.rounding_error_percent:+.4f}",
                     ]
                 )
+        self.review_methods_model.replace(
+            [
+                [i, condition_summary(p.measurement_settings)]
+                for i, p in enumerate(plans, 1)
+            ]
+        )
         self.preview_model.replace(rows)
         self.preview.resizeColumnsToContents()
         for col in (4, 5, 6):

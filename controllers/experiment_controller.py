@@ -336,6 +336,7 @@ class ExperimentPlan:
 class ManualExperimentPlanRequest:
     variable_source_fractions: Mapping[int, float]
     measurement_name: str | None = None
+    measurement_settings: EmStatMeasurementSettings | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1071,9 +1072,28 @@ class ExperimentController:
             planned_experiments: list[ExperimentPlan] = []
             for index, request in enumerate(normalized_requests, start=1):
                 try:
+                    row_protocol = protocol
+                    if request.measurement_settings is not None:
+                        row_protocol = self._estimate_experiment_protocol(
+                            measurement_settings=request.measurement_settings,
+                            **{
+                                key: getattr(protocol, key)
+                                for key in (
+                                    "handling_rpm",
+                                    "inlet_aspiration_rpm",
+                                    "flow_rpm",
+                                    "approach_rpm",
+                                    "water_distribution",
+                                    "cleanup_settings",
+                                    "workflow_kind",
+                                    "measurement_count",
+                                    "between_measurement_displacement_volume_ml",
+                                )
+                            },
+                        )
                     plan = self._build_experiment_plan(
                         variable_source_fractions=request.variable_source_fractions,
-                        protocol=protocol,
+                        protocol=row_protocol,
                         measurement_name=request.measurement_name,
                     )
                 except (TypeError, ValueError) as error:
@@ -1144,11 +1164,11 @@ class ExperimentController:
         shared_protocol = _manual_plan_protocol_key(requested_plans[0])
         for plan in requested_plans:
             self._require_implemented_workflow(plan)
-            self._require_plan_current(plan)
             if _manual_plan_protocol_key(plan) != shared_protocol:
                 raise ValueError(
-                    "All experiments in a manual plan must use the same protocol"
+                    "All experiments must use the same protocol for liquid handling; electrochemical settings may differ"
                 )
+            self._require_plan_current(plan)
         self._require_no_pending_line_maintenance("start Play")
 
         if self.busy or self.runze_controller.busy or self.emstat_controller.busy:
@@ -3575,21 +3595,12 @@ def _experiment_plan_to_payload(plan: ExperimentPlan) -> dict[str, object]:
 
 def _manual_plan_protocol_key(plan: ExperimentPlan) -> tuple[object, ...]:
     return (
-        plan.measurement_type,
-        plan.measurement_settings,
         plan.handling_rpm,
         plan.inlet_aspiration_rpm,
         plan.approach_rpm,
         plan.flow_rpm,
         plan.water_distribution,
         plan.cleanup_settings,
-        plan.estimated_measurement_duration_s,
-        plan.flow_rate_ml_min,
-        plan.measurement_flow_volume_ml,
-        plan.mixing_path_condition_volume_ml,
-        plan.flow_cell_load_volume_ml,
-        plan.mixing_vessel_reserve_volume_ml,
-        plan.total_mixture_volume_ml,
         plan.workflow_kind,
         plan.measurement_count,
         plan.between_measurement_displacement_volume_ml,
@@ -3875,6 +3886,16 @@ def _measurement_settings_from_payload(
             potential_v=_payload_float(payload, "potential_v"),
             run_time_s=_payload_float(payload, "run_time_s"),
             equilibration_time_s=_payload_float(payload, "equilibration_time_s"),
+            conditioning_potential_v=(
+                _payload_float(payload, "conditioning_potential_v")
+                if "conditioning_potential_v" in payload
+                else 0.0
+            ),
+            conditioning_time_s=(
+                _payload_float(payload, "conditioning_time_s")
+                if "conditioning_time_s" in payload
+                else 0.0
+            ),
         )
     if measurement_type == "cyclic_voltammetry":
         return CyclicVoltammetrySettings(
@@ -3885,6 +3906,16 @@ def _measurement_settings_from_payload(
             scan_rate_v_per_s=_payload_float(payload, "scan_rate_v_per_s"),
             scan_count=_payload_int(payload, "scan_count"),
             equilibration_time_s=_payload_float(payload, "equilibration_time_s"),
+            conditioning_potential_v=(
+                _payload_float(payload, "conditioning_potential_v")
+                if "conditioning_potential_v" in payload
+                else 0.0
+            ),
+            conditioning_time_s=(
+                _payload_float(payload, "conditioning_time_s")
+                if "conditioning_time_s" in payload
+                else 0.0
+            ),
         )
     return LinearSweepVoltammetrySettings(
         begin_potential_v=_payload_float(payload, "begin_potential_v"),
@@ -3893,6 +3924,16 @@ def _measurement_settings_from_payload(
         scan_rate_v_per_s=_payload_float(payload, "scan_rate_v_per_s"),
         sweep_count=_payload_int(payload, "sweep_count"),
         equilibration_time_s=_payload_float(payload, "equilibration_time_s"),
+        conditioning_potential_v=(
+            _payload_float(payload, "conditioning_potential_v")
+            if "conditioning_potential_v" in payload
+            else 0.0
+        ),
+        conditioning_time_s=(
+            _payload_float(payload, "conditioning_time_s")
+            if "conditioning_time_s" in payload
+            else 0.0
+        ),
     )
 
 
@@ -4050,15 +4091,16 @@ class _MeasurementFlowSession:
             raise RuntimeError("An EmStat measurement is already in progress")
 
         self._started_at = time.perf_counter()
-        self._future = Future()
+        future: Future[Measurement] = Future()
+        self._future = future
 
         def measure():
             try:
                 result = self._action(self._mark_command_started)
             except BaseException as error:
-                self._future.set_exception(error)
+                future.set_exception(error)
             else:
-                self._future.set_result(result)
+                future.set_result(result)
 
         threading.Thread(target=measure, name="emstat-experiment", daemon=True).start()
 

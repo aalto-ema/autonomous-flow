@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ui.qt.conditions import row_payload
 from ui.qt.widgets import ChoiceBox as QComboBox
 from ui.qt.widgets import integer, number
 
@@ -93,6 +94,7 @@ def save_template(w):
                         w.queue.cellWidget(r, c).value()
                         for c in range(1, w.queue.columnCount())
                     ],
+                    row_payload(w, r),
                 ]
                 for r in range(w.queue.rowCount())
             ],
@@ -174,8 +176,8 @@ def browse_templates(w):
             getattr(w, key).setValue(t["handling"][key])
         w.water.setCurrentIndex(t["water"])
         w.queue.setRowCount(0)
-        for name, values in t["rows"]:
-            w.append_recipe(name, values)
+        for row in t["rows"]:
+            w.append_recipe(*row)
         w.invalidate_plan()
         w.go(2)
         w.experiment_tabs.setCurrentIndex(0)

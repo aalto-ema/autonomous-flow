@@ -31,4 +31,4 @@ packages = ["analysis", "common", "config", "controllers", "fluidics", "gui", "p
 py-modules = ["app"]
 
 [tool.setuptools.package-data]
-"ui.qt" = ["assets/protocol/*.svg"]
+"ui.qt" = ["assets/protocol/*.svg", "assets/*.svg"]

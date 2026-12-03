@@ -72,6 +72,9 @@ def simulated_current(settings, x, direction, solution, *, time_s=0, scan=0):
         signature = int.from_bytes(hashlib.sha256(label.encode()).digest()[:2], "big")
         midpoint = -0.12 + 0.24 * (signature / 65535)
         amplitude = max(0, concentration) / 0.001 * (7 + signature % 5)
+        amplitude *= 1 + 0.2 * math.tanh(settings.conditioning_potential_v) * (
+            1 - math.exp(-settings.conditioning_time_s / 2)
+        )
         if ca:
             drive = math.tanh((potential - midpoint) / 0.09)
             current += amplitude * drive / math.sqrt(time_s + 0.05)
@@ -230,12 +233,13 @@ class SimulatedEmStat(EmStat4S):
 
     def estimate_chronoamperometry_duration_s(self, **kw):
         s = kw["settings"]
-        return s.run_time_s + s.equilibration_time_s
+        return s.run_time_s + s.equilibration_time_s + s.conditioning_time_s
 
     def estimate_cyclic_voltammetry_duration_s(self, **kw):
         s = kw["settings"]
         return (
             s.equilibration_time_s
+            + s.conditioning_time_s
             + s.scan_count
             * (
                 abs(s.vertex1_potential_v - s.begin_potential_v)
@@ -249,6 +253,7 @@ class SimulatedEmStat(EmStat4S):
         s = kw["settings"]
         return (
             s.equilibration_time_s
+            + s.conditioning_time_s
             + s.sweep_count
             * abs(s.end_potential_v - s.begin_potential_v)
             / s.scan_rate_v_per_s

@@ -8,11 +8,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from palmsens import sdk as ps
 from palmsens.data_types import CallbackData, Measurement
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pypalmsens.types import MethodType
@@ -50,8 +49,16 @@ class ChronoamperometrySettings:
     potential_v: float
     run_time_s: float
     equilibration_time_s: float = 0.0
+    conditioning_potential_v: float = 0.0
+    conditioning_time_s: float = 0.0
 
     def __post_init__(self) -> None:
+        require_finite_number(
+            self.conditioning_potential_v, name="conditioning_potential_v"
+        )
+        require_non_negative_finite_number(
+            self.conditioning_time_s, name="conditioning_time_s"
+        )
         require_positive_finite_number(self.interval_time_s, name="interval_time_s")
         require_finite_number(self.potential_v, name="potential_v")
         require_positive_finite_number(self.run_time_s, name="run_time_s")
@@ -69,8 +76,16 @@ class CyclicVoltammetrySettings:
     scan_rate_v_per_s: float
     scan_count: int
     equilibration_time_s: float = 0.0
+    conditioning_potential_v: float = 0.0
+    conditioning_time_s: float = 0.0
 
     def __post_init__(self) -> None:
+        require_finite_number(
+            self.conditioning_potential_v, name="conditioning_potential_v"
+        )
+        require_non_negative_finite_number(
+            self.conditioning_time_s, name="conditioning_time_s"
+        )
         require_finite_number(self.begin_potential_v, name="begin_potential_v")
         require_finite_number(self.vertex1_potential_v, name="vertex1_potential_v")
         require_finite_number(self.vertex2_potential_v, name="vertex2_potential_v")
@@ -102,8 +117,16 @@ class LinearSweepVoltammetrySettings:
     scan_rate_v_per_s: float
     sweep_count: int = 1
     equilibration_time_s: float = 0.0
+    conditioning_potential_v: float = 0.0
+    conditioning_time_s: float = 0.0
 
     def __post_init__(self) -> None:
+        require_finite_number(
+            self.conditioning_potential_v, name="conditioning_potential_v"
+        )
+        require_non_negative_finite_number(
+            self.conditioning_time_s, name="conditioning_time_s"
+        )
         require_finite_number(self.begin_potential_v, name="begin_potential_v")
         require_finite_number(self.end_potential_v, name="end_potential_v")
         require_positive_finite_number(self.step_potential_v, name="step_potential_v")
@@ -321,7 +344,7 @@ class EmStat4S:
         # PyPalmSens 1.10.1 does not include Mixed Mode pretreatment time in
         # the duration returned for repeated sweeps. Ordinary LSV already does.
         if settings.sweep_count > 1:
-            duration_s += settings.equilibration_time_s
+            duration_s += settings.equilibration_time_s + settings.conditioning_time_s
         return duration_s
 
     def abort_measurement(self) -> bool:
@@ -602,6 +625,7 @@ class EmStat4S:
             run_time=settings.run_time_s,
             equilibration_time=settings.equilibration_time_s,
         )
+        self._configure_pulse(method, settings)
         self._configure_method(method)
         return method
 
@@ -617,6 +641,7 @@ class EmStat4S:
             scanrate=settings.scan_rate_v_per_s,
             n_scans=settings.scan_count,
         )
+        self._configure_pulse(method, settings)
         self._configure_method(method)
         return method
 
@@ -648,8 +673,25 @@ class EmStat4S:
             # ``equilibration_time`` is not a MixedMode constructor argument.
             method.pretreatment.conditioning_potential = settings.begin_potential_v
             method.pretreatment.conditioning_time = settings.equilibration_time_s
+        self._configure_pulse(method, settings)
         self._configure_method(method)
         return method
+
+    @staticmethod
+    def _configure_pulse(method, settings):
+        if settings.conditioning_time_s > 0:
+            # Repeated LSV already uses conditioning for its initial hold. Keep
+            # that hold after the requested pulse via the deposition phase.
+            if (
+                isinstance(settings, LinearSweepVoltammetrySettings)
+                and settings.sweep_count > 1
+            ):
+                method.pretreatment.deposition_potential = settings.begin_potential_v
+                method.pretreatment.deposition_time = settings.equilibration_time_s
+            method.pretreatment.conditioning_potential = (
+                settings.conditioning_potential_v
+            )
+            method.pretreatment.conditioning_time = settings.conditioning_time_s
 
     def _configure_method(
         self,
