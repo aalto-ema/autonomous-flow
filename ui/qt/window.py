@@ -47,6 +47,7 @@ from controllers.experiment_controller import (
     ExperimentCleanupSettings,
     ManualExperimentPlanRequest,
 )
+from runze.sy01b import SY01B_MAX_DYNAMIC_SPEED_RPM, SY01B_MIN_DYNAMIC_SPEED_RPM
 from storage.experiment_repository import (
     SourceConfigurationEntry,
     SourceStockComponentInput,
@@ -950,10 +951,16 @@ class MainWindow(QMainWindow):
         self.workflow.addItems(["Stopped flow", "Continuous flow"])
         self.count = integer(1)
         self.displacement = number(0.25, 0.001, 100, 4, " mL")
-        self.handling = integer(10, 1, 100)
-        self.approach = integer(8, 1, 100)
-        self.flow = integer(1, 1, 100)
-        self.inlet_rpm = integer(10, 1, 100)
+        self.handling = integer(
+            10, SY01B_MIN_DYNAMIC_SPEED_RPM, SY01B_MAX_DYNAMIC_SPEED_RPM
+        )
+        self.approach = integer(
+            8, SY01B_MIN_DYNAMIC_SPEED_RPM, SY01B_MAX_DYNAMIC_SPEED_RPM
+        )
+        self.flow = integer(1, SY01B_MIN_DYNAMIC_SPEED_RPM, SY01B_MAX_DYNAMIC_SPEED_RPM)
+        self.inlet_rpm = integer(
+            10, SY01B_MIN_DYNAMIC_SPEED_RPM, SY01B_MAX_DYNAMIC_SPEED_RPM
+        )
         self.line_rinse = number(0.1, 0, 100, 3, " mL")
         self.water = QComboBox()
         self.water.addItem("One water addition", "single")
@@ -2339,7 +2346,9 @@ class MainWindow(QMainWindow):
         form = QFormLayout()
         group.addLayout(form)
         self.manual_volume = number(0.5, 0.001, 5, 4, " mL")
-        self.manual_rpm = integer(10, 1, 100)
+        self.manual_rpm = integer(
+            10, SY01B_MIN_DYNAMIC_SPEED_RPM, SY01B_MAX_DYNAMIC_SPEED_RPM
+        )
         self.manual_port = QComboBox()
         self.manual_port.addItems(["inlet", "outlet"])
         form.addRow("Volume", self.manual_volume)
