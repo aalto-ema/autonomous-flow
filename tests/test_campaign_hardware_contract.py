@@ -40,7 +40,7 @@ class FakeNativeWorker(SimulatedEmStat):
 
 
 class HardwareCampaignContractTests(unittest.TestCase):
-    def test_hardware_mode_ca_cv_lsv_feedback_uses_native_session_loader(self):
+    def test_hardware_mode_feedback_uses_curves_without_locking_native_worker(self):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.dict(
@@ -118,7 +118,20 @@ class HardwareCampaignContractTests(unittest.TestCase):
                             ],
                             state["records"][1]["values"][0],
                         )
+                self.assertEqual(engine.instrument.loads, 0)
+                cache_files = list(Path(directory).rglob("*.curves.npz"))
+                self.assertEqual(len(cache_files), 6)
+                # Older raw sessions without a sidecar still use the SDK once.
+                for cache in cache_files:
+                    cache.unlink()
+                for run in engine.experiment.list_saved_experiment_runs():
+                    for measurement in run.measurements:
+                        loaded = engine.experiment.load_saved_experiment_measurement(
+                            run=run, measurement=measurement
+                        )
+                        self.assertTrue(loaded.series)
                 self.assertEqual(engine.instrument.loads, 6)
+                self.assertEqual(len(list(Path(directory).rglob("*.curves.npz"))), 6)
                 self.assertEqual(len(engine.instrument.settings_seen), 6)
                 self.assertGreater(len(engine.runze._syringe.trace), 0)
             finally:

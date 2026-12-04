@@ -154,6 +154,9 @@ def _serve(root, simulate, ready=None):
                 return
             send_lock = threading.Lock()
             reads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="engine-read")
+            status_reads = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="engine-status"
+            )
 
             def send(identifier, response, *, closing=False):
                 try:
@@ -232,7 +235,12 @@ def _serve(root, simulate, ready=None):
                         break
                     identifier, kind, target, name, args, kwargs = message
                     if kind == "get" or direct_command(name) and name not in PRIORITY:
-                        reads.submit(execute, *message)
+                        pool = (
+                            status_reads
+                            if target == "engine" and name == "snapshot"
+                            else reads
+                        )
+                        pool.submit(execute, *message)
                         continue
                     token = None
                     epoch = None
@@ -260,6 +268,7 @@ def _serve(root, simulate, ready=None):
                 pass
             finally:
                 reads.shutdown(wait=False, cancel_futures=True)
+                status_reads.shutdown(wait=False, cancel_futures=True)
                 engine.request_pause()
                 with send_lock:
                     connection.close()

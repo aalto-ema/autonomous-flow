@@ -91,6 +91,56 @@ class EngineTests(unittest.TestCase):
 
 
 class ProcessEngineTests(unittest.TestCase):
+    def test_snapshot_is_not_queued_behind_four_slow_reads(self):
+        from unittest.mock import patch
+        from engine.process import EngineClient, _serve
+
+        release = threading.Event()
+        ready = threading.Event()
+        blocked = threading.Barrier(5)
+
+        class Ready:
+            def send(self, value):
+                if value[0] == "ready":
+                    ready.set()
+
+            def close(self):
+                pass
+
+        def slow_read(*args, **kwargs):
+            blocked.wait(timeout=5)
+            release.wait(timeout=5)
+            return ()
+
+        from controllers.emstat_controller import EmStatController
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(EmStatController, "list_saved_measurements", slow_read),
+        ):
+            server = threading.Thread(
+                target=_serve, args=(directory, True, Ready()), daemon=True
+            )
+            server.start()
+            self.assertTrue(ready.wait(5))
+            client = EngineClient(directory, simulate=True, start=False)
+            try:
+                requests = [
+                    client.request("call", "emstat", "list_saved_measurements")
+                    for _ in range(4)
+                ]
+                blocked.wait(timeout=5)
+                snapshot = client.request("call", "engine", "snapshot").result(
+                    timeout=2
+                )
+                self.assertTrue(snapshot.simulation)
+                self.assertTrue(all(not request.done() for request in requests))
+            finally:
+                release.set()
+                client.close()
+                server.join(5)
+            self.assertFalse(server.is_alive())
+
     def test_exclusive_owner_and_reconnect(self):
         from engine.process import EngineClient
 
