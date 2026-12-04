@@ -1013,7 +1013,12 @@ class MainWindow(QMainWindow):
                 else advanced_form
             ).addRow(label, w)
             w.setAccessibleName(label)
-            w.setToolTip(HANDLING_VOLUME_HELP.get(label, label + (w.suffix() if isinstance(w, (QSpinBox, QDoubleSpinBox)) else "")))
+            w.setToolTip(
+                HANDLING_VOLUME_HELP.get(
+                    label,
+                    label + (w.suffix() if isinstance(w, (QSpinBox, QDoubleSpinBox)) else ""),
+                )
+            )
             (
                 w.currentIndexChanged if isinstance(w, QComboBox) else w.valueChanged
             ).connect(self.invalidate_plan)
