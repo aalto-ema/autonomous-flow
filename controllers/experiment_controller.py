@@ -928,6 +928,28 @@ class ExperimentController:
                 self._workflow_phase = "complete"
             self._finish_physical_success(last_operation="line maintenance completed")
 
+    @property
+    def maintenance_plan(self) -> ExperimentPlan | None:
+        """Last active protocol remains available after the queue finishes."""
+        with self._state_lock:
+            return self._active_plan
+
+    def _discard_stopped_simulation(self) -> None:
+        from adapters.simulated import SimulatedRunzeController
+
+        if not isinstance(self.runze_controller, SimulatedRunzeController):
+            raise RuntimeError("Virtual reset requires simulated fluidics")
+        with self._state_lock:
+            if self.busy or self.runze_controller.busy or self.emstat_controller.busy:
+                raise RuntimeError("Wait for simulation operations to stop")
+            self._prepared_mixture = None
+            self._manual_play_sequence = None
+            self._workflow_phase = "complete"
+            self._state = "idle"
+            self._operation = None
+            self._error_message = None
+            self._reset_idle_simulation_workflow()
+
     def _reset_idle_simulation_workflow(self) -> None:
         """Release an idle simulated workflow before installing example bottles.
 

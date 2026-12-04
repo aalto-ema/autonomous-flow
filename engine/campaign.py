@@ -106,17 +106,32 @@ def validate(engine, spec):
     if target.get("transform", "signed") not in {"signed", "absolute", "negative"}:
         raise ValueError("Unknown target current transformation.")
     if spec["method"] == "chronoamperometry":
-        if target["kind"] != "ca_tail":
-            raise ValueError(
-                "CA campaigns use average current in the final two seconds."
-            )
+        kind = target["kind"]
+        if kind == "ca_tail":
+            required = target.get("duration_s", 2)
+            if not math.isfinite(required) or required <= 0:
+                raise ValueError("CA averaging duration must be positive and finite.")
+        elif kind == "ca_window":
+            start, required = target["start_s"], target["end_s"]
+            if (
+                not math.isfinite(start)
+                or not math.isfinite(required)
+                or not 0 <= start < required
+            ):
+                raise ValueError("CA window needs finite 0 ≤ start < end.")
+        elif kind == "ca_at_time":
+            required = target["time_s"]
+            if not math.isfinite(required) or required < 0:
+                raise ValueError("CA target time must be finite and nonnegative.")
+        else:
+            raise ValueError("Choose a CA averaging window or target time.")
         duration_low = next(
             (v["low"] for v in spec["variables"] if v["key"] == "run_time_s"),
             method.run_time_s,
         )
-        if duration_low < 2:
+        if duration_low < required:
             raise ValueError(
-                "CA duration must be at least two seconds for this target."
+                "Every CA duration must cover the selected target window/time (default: final two seconds)."
             )
     elif (
         target["kind"] != "current_at_potential"
@@ -291,7 +306,7 @@ def record(engine, state):
     save(engine, state)
 
 
-def run(engine, spec=None, *, resume=False):
+def run(engine, spec=None, *, resume=False, finish_current=False):
     if not engine.runze.connected or not engine.emstat.connected:
         raise ValueError(
             "Connect both the pump and electrochemical instrument before starting or resuming a campaign."
@@ -324,6 +339,9 @@ def run(engine, spec=None, *, resume=False):
             "message": "Starting a fresh campaign; no historical observations are used.",
         }
         save(engine, state)
+    engine._campaign_stop.clear()
+    if finish_current:
+        engine._campaign_stop.set()
     engine._pause.clear()
     engine._abort.clear()
     try:
@@ -343,12 +361,22 @@ def run(engine, spec=None, *, resume=False):
             if engine._pause.is_set():
                 state["status"] = "paused"
                 break
+            if state["active"] is None and engine._campaign_stop.is_set():
+                state["status"] = "stopped"
+                state["message"] = (
+                    "Stopped between experiments; completed data retained."
+                )
+                break
             if state["active"] is None:
                 state["active"] = choose(engine, state)
                 state["active"]["execution"] = "selected"
                 save(engine, state)
             active = state["active"]
             workflow = engine.experiment.snapshot
+            if active["execution"] == "selected" and engine._campaign_stop.is_set():
+                state["status"] = "stopped"
+                state["message"] = "Stopped before the selected experiment started."
+                break
             if active["execution"] == "selected":
                 plan = _experiment_plan_from_payload(active["plan"])
                 active["execution"] = "running"
@@ -375,6 +403,12 @@ def run(engine, spec=None, *, resume=False):
                 f"Completed {len(state['records'])}/{state['spec']['total_runs']}; updating the campaign model."
             )
             save(engine, state)
+            if engine._campaign_stop.is_set():
+                state["status"] = "stopped"
+                state["message"] = (
+                    "Current experiment and cleanup completed; campaign stopped."
+                )
+                break
         else:
             state["status"] = "completed"
             state["message"] = "Campaign run budget reached."

@@ -52,7 +52,7 @@ class CampaignAnalysisTests(unittest.TestCase):
             ),
             4,
         )
-        with self.assertRaisesRegex(ValueError, "complete final"):
+        with self.assertRaisesRegex(ValueError, "complete"):
             target_value(
                 [SimpleNamespace(x_values=(0, 1, 2), currents_ua=(0, 1, 2))],
                 ChronoamperometrySettings(0.1, 0.5, 3),

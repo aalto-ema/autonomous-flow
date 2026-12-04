@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-TARGET_VERSION = "1.0"
+TARGET_VERSION = "1.1"
 MODES = {"hotspot": 0.2, "balanced": 1.0, "screening": None}
 
 
@@ -79,21 +79,38 @@ def target_value(series, settings, target):
             or not np.all(np.isfinite(y))
         ):
             raise ValueError("Target needs complete, finite X/Y data.")
-        if target["kind"] == "ca_tail":
-            end = float(x[-1])
-            start = end - 2
+        if target["kind"] in {"ca_tail", "ca_window", "ca_at_time"}:
+            end_of_trace = float(x[-1])
             if (
-                start < 0
-                or np.any(np.diff(x) <= 0)
-                or x[0] > start + 1e-8
-                or abs(end - settings.run_time_s)
+                np.any(np.diff(x) <= 0)
+                or abs(end_of_trace - settings.run_time_s)
                 > settings.interval_time_s * 1.1 + 1e-8
             ):
-                raise ValueError("CA target requires the complete final two seconds.")
+                raise ValueError("CA target requires a complete measurement trace.")
+            kind = target["kind"]
+            if kind == "ca_at_time":
+                point = float(target["time_s"])
+                if not x[0] <= point <= end_of_trace:
+                    raise ValueError("Selected CA time is not covered by the trace.")
+                values.append(float(np.interp(point, x, y)))
+                continue
+            end = end_of_trace if kind == "ca_tail" else float(target["end_s"])
+            start = (
+                end - float(target.get("duration_s", 2))
+                if kind == "ca_tail"
+                else float(target["start_s"])
+            )
+            if not (0 <= start < end <= end_of_trace + 1e-8) or x[0] > start + 1e-8:
+                raise ValueError(
+                    "CA target requires the complete selected averaging window."
+                )
             points = np.r_[start, x[(x > start) & (x < end)], end]
             current = np.interp(points, x, y)
             values.append(
-                float(np.sum(np.diff(points) * (current[:-1] + current[1:]) / 2) / 2)
+                float(
+                    np.sum(np.diff(points) * (current[:-1] + current[1:]) / 2)
+                    / (end - start)
+                )
             )
         elif target["kind"] == "current_at_potential":
             potential = float(target["potential_v"])

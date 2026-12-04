@@ -2244,12 +2244,39 @@ class MainWindow(QMainWindow):
                 "Restart measurement worker…", self.recover_worker, control=True
             )
         )
+        if self.client.info["simulation"]:
+            recovery.addWidget(
+                self.button(
+                    "Reset stopped simulation",
+                    lambda: self.call(
+                        "engine",
+                        "reset_stopped_simulation",
+                        callback=lambda _: self.reload_sources(),
+                    ),
+                )
+            )
+        recovery.addWidget(self.button("Re-prime sources", self.reprime_sources))
         layout.addStretch()
+
+    def reprime_sources(self):
+        self.run(
+            "maintenance-plan",
+            lambda: self.client.experiment.maintenance_plan,
+            lambda plan: (
+                self.call(
+                    "experiment", "prime_required_sources", {"rpm": plan.handling_rpm}
+                )
+                if plan
+                else self.message.setText(
+                    "Load/review an experiment and run its normal priming stage first. After an interrupted physical transfer, complete recovery and verify source-line states before re-priming."
+                )
+            ),
+        )
 
     def recover_lines(self):
         self.run(
             "active-plan",
-            lambda: self.client.experiment.active_manual_experiment_plan,
+            lambda: self.client.experiment.maintenance_plan,
             lambda plan: (
                 self.call(
                     "experiment",

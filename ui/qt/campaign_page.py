@@ -46,6 +46,7 @@ class CampaignPage(QWidget):
         self.map_timer.timeout.connect(self.calculate)
         self.trace_stamp = None
         self.last_rendered = None
+        self.finishing = False
         outer = QVBoxLayout(self)
         self.status = QLabel("No campaign started.")
         self.status.setWordWrap(True)
@@ -112,6 +113,19 @@ class CampaignPage(QWidget):
         ]:
             self.mode.addItem(label, key)
         form.addRow("Selection goal", self.mode)
+        self.ca_target = ChoiceBox()
+        self.ca_target.addItem("Average over final N seconds", "ca_tail")
+        self.ca_target.addItem("Average between two times", "ca_window")
+        self.ca_target.addItem("Current at a specified time", "ca_at_time")
+        self.ca_duration = number(2, 0.0001, 86400, 4, " s")
+        self.ca_start = number(0, 0, 86400, 4, " s")
+        self.ca_end = number(2, 0, 86400, 4, " s")
+        form.addRow("CA target", self.ca_target)
+        form.addRow("Final averaging duration", self.ca_duration)
+        form.addRow("Window start", self.ca_start)
+        form.addRow("Window end / target time", self.ca_end)
+        self.ca_target.currentIndexChanged.connect(self.update_ca_fields)
+        self.update_ca_fields()
         self.target_potential = number(0, -10, 10, 4, " V")
         self.branch = ChoiceBox()
         self.branch.addItem("Increasing potential", "increasing")
@@ -121,7 +135,7 @@ class CampaignPage(QWidget):
         self.transform.addItem("Maximize current magnitude", "absolute")
         self.transform.addItem("Favor more negative current", "negative")
         self.target_note = QLabel(
-            "CA: time-weighted average of the final 2 s. CV/LSV: interpolated current at the chosen potential and direction, averaged across scans."
+            "CA times are measured from acquisition start, after any conditioning pulse. Window averages are time-weighted; current at a time is interpolated. CV/LSV uses the chosen potential and direction."
         )
         self.target_note.setWordWrap(True)
         form.addRow(self.target_note)
@@ -129,16 +143,39 @@ class CampaignPage(QWidget):
         form.addRow("Scan direction (CV/LSV)", self.branch)
         form.addRow("Target value", self.transform)
         actions = QHBoxLayout()
-        layout.addLayout(actions)
+        outer.insertLayout(1, actions)
         for label, action in [
             ("Start new campaign", self.start),
             ("Resume campaign", self.resume),
             ("Pause", lambda: self.w.call("engine", "request_pause")),
-            ("Stop instruments", lambda: self.w.call("engine", "abort")),
+            ("Finish current and stop", self.finish_and_stop),
+            ("Stop immediately", lambda: self.w.call("engine", "abort")),
         ]:
             button = QPushButton(label)
             button.clicked.connect(action)
             actions.addWidget(button)
+        recovery = QHBoxLayout()
+        outer.insertLayout(2, recovery)
+        if self.w.client.info["simulation"]:
+            reset = QPushButton("Reset stopped simulation")
+            reset.setToolTip(
+                "Discard the unfinished virtual sample, retain bottles and saved results, and mark virtual lines air-filled."
+            )
+            reset.clicked.connect(
+                lambda: self.w.call(
+                    "engine",
+                    "reset_stopped_simulation",
+                    callback=lambda _: self.finished(),
+                )
+            )
+            recovery.addWidget(reset)
+        wash = QPushButton("Wash / empty lines…")
+        wash.clicked.connect(lambda: self.w.go(5))
+        recovery.addWidget(wash)
+        prime = QPushButton("Re-prime sources")
+        prime.clicked.connect(self.w.reprime_sources)
+        recovery.addWidget(prime)
+        recovery.addStretch()
         layout.addStretch()
         layout = QVBoxLayout(live)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -287,6 +324,8 @@ class CampaignPage(QWidget):
                 + " · Unchecked conditions stay at the displayed fixed values. Limits are operator-defined, not chemically certified safe limits."
             )
             ca = self.base["method"] == "chronoamperometry"
+            self.ca_target.setEnabled(ca)
+            self.update_ca_fields()
             self.target_potential.setEnabled(not ca)
             self.branch.setEnabled(not ca)
         except Exception as exc:
@@ -327,7 +366,37 @@ class CampaignPage(QWidget):
             branch=self.branch.currentData(),
             transform=self.transform.currentData(),
         )
+        if spec["method"] == "chronoamperometry":
+            spec["target"].update(
+                kind=self.ca_target.currentData(),
+                duration_s=self.ca_duration.value(),
+                start_s=self.ca_start.value(),
+                end_s=self.ca_end.value(),
+                time_s=self.ca_end.value(),
+            )
         return spec
+
+    def update_ca_fields(self):
+        mode = self.ca_target.currentData()
+        enabled = self.ca_target.isEnabled()
+        self.ca_duration.setEnabled(enabled and mode == "ca_tail")
+        self.ca_start.setEnabled(enabled and mode == "ca_window")
+        self.ca_end.setEnabled(enabled and mode in {"ca_window", "ca_at_time"})
+
+    def finish_and_stop(self):
+        self.finishing = True
+        if self.state and self.state["status"] == "paused":
+            self.w.call(
+                "engine",
+                "run_campaign",
+                {"resume": True, "finish_current": True},
+                lambda _: self.finished(),
+            )
+        else:
+            self.w.call("engine", "request_campaign_stop")
+        self.status.setText(
+            "Stop requested: finish the current experiment and cleanup, then end the campaign."
+        )
 
     def start(self):
         try:
@@ -379,6 +448,10 @@ class CampaignPage(QWidget):
             )
         elif state["records"]:
             detail = f"\nBest observed target: {max(r['target'] for r in state['records']):.5g} µA"
+        if state["status"] in {"completed", "stopped", "failed"}:
+            self.finishing = False
+        if self.finishing:
+            detail += "\nFinishing the current experiment and cleanup, then stopping."
         self.status.setText(
             f"Campaign {state['id']} · {state['status']} · {len(state['records'])}/{state['spec']['total_runs']} completed\n{state.get('message', '')}{detail}"
         )

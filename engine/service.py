@@ -72,6 +72,7 @@ PRIORITY = frozenset(
         "emergency_stop_active",
         "request_manual_play_pause",
         "request_pause",
+        "request_campaign_stop",
         "request_sequence_stop",
     ]
 )
@@ -125,6 +126,7 @@ class ExperimentEngine:
         self._admission = threading.Lock()
         self._operation = None
         self._error = None
+        self._campaign_stop = threading.Event()
         self._pause = threading.Event()
         self._abort = threading.Event()
         self._events = []
@@ -520,10 +522,62 @@ class ExperimentEngine:
         self.publish("pause", "Pause requested at the next experiment-stage boundary")
         return True
 
+    def request_campaign_stop(self):
+        self._campaign_stop.set()
+        self.publish("stop", "Finish the current experiment and cleanup, then stop")
+        return True
+
+    def reset_stopped_simulation(self):
+        if not self.simulation:
+            raise ValueError("Virtual reset is available only in Simulation mode.")
+        if self.experiment.busy or self.runze.busy or self.emstat.busy:
+            raise ValueError(
+                "Wait for the simulated operation to stop before resetting."
+            )
+        self.experiment._discard_stopped_simulation()
+        if self.runze.connected:
+            self.runze.disconnect()
+        if self.emstat.connected:
+            self.emstat.disconnect()
+        self.runze.connect(port="simulation")
+        self.emstat.connect()
+        # Disconnect can invalidate the checkpoint; clear it again after reconnect.
+        self.experiment._discard_stopped_simulation()
+        for source in self.plumbing.liquid_sources:
+            self.experiment.set_source_line_state(
+                selector_port=source.number, status="air_filled"
+            )
+        from engine.campaign import load, save
+
+        state = load(self)
+        if state and state["status"] not in {"completed", "failed", "stopped"}:
+            state["status"] = "stopped"
+            state["message"] = (
+                "Stopped simulation reset; unfinished virtual sample discarded."
+            )
+            save(self, state)
+        self._abort.clear()
+        self._pause.clear()
+        return True
+
     def abort(self):
         self._abort.set()
         self._pause.set()
         result = self.experiment.emergency_stop()
+        # A paused campaign has no running loop to record the stop itself.
+        if self._admission.acquire(blocking=False):
+            try:
+                from engine.campaign import load, save
+
+                state = load(self)
+                if state and state["status"] not in {"completed", "failed", "stopped"}:
+                    state["status"] = "stopped"
+                    state["message"] = (
+                        "Immediate stop requested; recover the physical workflow before another run."
+                    )
+                    save(self, state)
+            finally:
+                self._admission.release()
         self.publish(
             "abort",
             "Stop requested; verify instrument and liquid state before continuing",
@@ -535,10 +589,10 @@ class ExperimentEngine:
 
         return load(self)
 
-    def run_campaign(self, *, spec=None, resume=False):
+    def run_campaign(self, *, spec=None, resume=False, finish_current=False):
         from engine.campaign import run
 
-        return run(self, spec, resume=resume)
+        return run(self, spec, resume=resume, finish_current=finish_current)
 
     def run_queue(self, *, plans=None, resume=False, _preserve_signals=False):
         if not _preserve_signals:
