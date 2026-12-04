@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMenu,
     QPushButton,
     QSizePolicy,
     QTableWidget,
@@ -77,7 +78,7 @@ class CampaignPage(QWidget):
         )
         self.bounds.setShowGrid(False)
         self.bounds.verticalHeader().hide()
-        self.bounds.verticalHeader().setDefaultSectionSize(44)
+        self.bounds.verticalHeader().setDefaultSectionSize(34)
         self.bounds.horizontalHeader().setStretchLastSection(True)
         self.bounds.setColumnWidth(0, 50)
         self.bounds.setColumnWidth(1, 270)
@@ -154,28 +155,27 @@ class CampaignPage(QWidget):
             button = QPushButton(label)
             button.clicked.connect(action)
             actions.addWidget(button)
-        recovery = QHBoxLayout()
-        outer.insertLayout(2, recovery)
+        maintenance = QPushButton("Maintenance")
+        recovery = QMenu(maintenance)
+        maintenance.setMenu(recovery)
+        actions.addWidget(maintenance)
+        actions.addStretch()
         if self.w.client.info["simulation"]:
-            reset = QPushButton("Reset stopped simulation")
+            reset = recovery.addAction("Reset stopped simulation")
             reset.setToolTip(
                 "Discard the unfinished virtual sample, retain bottles and saved results, and mark virtual lines air-filled."
             )
-            reset.clicked.connect(
+            reset.triggered.connect(
                 lambda: self.w.call(
                     "engine",
                     "reset_stopped_simulation",
                     callback=lambda _: self.finished(),
                 )
             )
-            recovery.addWidget(reset)
-        wash = QPushButton("Wash / empty lines…")
-        wash.clicked.connect(lambda: self.w.go(5))
-        recovery.addWidget(wash)
-        prime = QPushButton("Re-prime sources")
-        prime.clicked.connect(self.w.reprime_sources)
-        recovery.addWidget(prime)
-        recovery.addStretch()
+        wash = recovery.addAction("Wash / empty lines…")
+        wash.triggered.connect(lambda: self.w.go(5))
+        prime = recovery.addAction("Re-prime sources")
+        prime.triggered.connect(self.w.reprime_sources)
         layout.addStretch()
         layout = QVBoxLayout(live)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -185,11 +185,11 @@ class CampaignPage(QWidget):
         self.trace_canvas = FigureCanvasQTAgg(
             Figure(figsize=(10, 2.8), tight_layout=True)
         )
-        self.trace_canvas.setFixedHeight(260)
+        self.trace_canvas.setFixedHeight(205)
         self.trace_axes = self.trace_canvas.figure.add_subplot(111)
         self.trace_axes.set_ylabel("Current (µA)")
         layout.addWidget(self.trace_canvas)
-        controls = QFormLayout()
+        controls = QHBoxLayout()
         layout.addLayout(controls)
         self.axis_x = ChoiceBox()
         self.axis_y = ChoiceBox()
@@ -198,11 +198,13 @@ class CampaignPage(QWidget):
             ["Best observed conditions", "Most recent conditions", "Midpoint of bounds"]
         )
         for label, box in [
-            ("X variable", self.axis_x),
-            ("Y variable", self.axis_y),
-            ("Other variables held at", self.reference),
+            ("X", self.axis_x),
+            ("Y", self.axis_y),
+            ("Hold others at", self.reference),
         ]:
-            controls.addRow(label, box)
+            controls.addWidget(QLabel(label))
+            box.setAccessibleName(label)
+            controls.addWidget(box, 1)
             box.currentIndexChanged.connect(lambda _: self.draw())
         pairs = QHBoxLayout()
         pin = QPushButton("Pin this X–Y pair")

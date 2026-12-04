@@ -148,14 +148,14 @@ class CurrentPageTabs(QTabWidget):
         size = page.sizeHint() if page else QSize(0, 0)
         return QSize(
             max(size.width(), self.tabBar().sizeHint().width()),
-            size.height() + self.tabBar().sizeHint().height() + 24,
+            size.height() + self.tabBar().sizeHint().height() + 8,
         )
 
     def minimumSizeHint(self):
         page = self.currentWidget()
         size = page.minimumSizeHint() if page else QSize(0, 0)
         return QSize(
-            size.width() + 12, size.height() + self.tabBar().sizeHint().height() + 24
+            size.width() + 12, size.height() + self.tabBar().sizeHint().height() + 8
         )
 
 
@@ -330,7 +330,7 @@ def table(headers):
     view.setShowGrid(False)
     view.setWordWrap(True)
     view.verticalHeader().hide()
-    view.verticalHeader().setDefaultSectionSize(50)
+    view.verticalHeader().setDefaultSectionSize(36)
     view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
     view.horizontalHeader().setStretchLastSection(True)
     return view, model

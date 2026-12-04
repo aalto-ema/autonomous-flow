@@ -143,11 +143,12 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(base)
         outer = QVBoxLayout(base)
         outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(2)
         top = QWidget()
         top.setObjectName("topBar")
         top.setStyleSheet("QWidget#topBar {background:white;}")
         bar = QHBoxLayout(top)
-        bar.setContentsMargins(20, 12, 20, 12)
+        bar.setContentsMargins(10, 4, 10, 4)
         title = QLabel("AUTONOMOUS FLOW")
         title.setStyleSheet("font-weight:700; font-size:18px; letter-spacing:1px;")
         self.sidebar_toggle = self.button(
@@ -184,7 +185,7 @@ class MainWindow(QMainWindow):
         )
         bar.addWidget(self.stop)
         outer.addWidget(top)
-        self.status.setContentsMargins(20, 2, 20, 6)
+        self.status.setContentsMargins(10, 0, 10, 2)
         outer.addWidget(self.status)
         self.stop_notice = QLabel()
         self.stop_notice.setWordWrap(True)
@@ -219,25 +220,32 @@ class MainWindow(QMainWindow):
         ):
             self.navigation.item(row).setIcon(icon(symbol))
         self.navigation.setAccessibleName("Workspace navigation")
-        self.navigation.setFixedWidth(180)
-        self.navigation.setMinimumWidth(152)
+        self.navigation.setFixedWidth(
+            max(128, self.navigation.sizeHintForColumn(0) + 18)
+        )
         split.addWidget(self.navigation)
         self.pages = QStackedWidget()
         split.addWidget(self.pages)
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
-        split.setSizes([180, 1200])
+        split.setSizes([self.navigation.width(), 1200])
         self.layouts: list[QVBoxLayout] = []
         for title in self.page_names:
             content = QWidget()
             content.setObjectName("pageSurface")
             layout = QVBoxLayout(content)
             self.layouts.append(layout)
-            layout.setContentsMargins(16, 16, 16, 16)
-            layout.setSpacing(14)
+            layout.setContentsMargins(9, 6, 9, 6)
+            layout.setSpacing(5)
             heading = QLabel(title)
-            heading.setStyleSheet("font-size:26px; font-weight:650;")
-            layout.addWidget(heading)
+            heading.setStyleSheet("font-size:20px; font-weight:650;")
+            if title == "Experiments":
+                self.experiment_header = QHBoxLayout()
+                self.experiment_header.addWidget(heading)
+                self.experiment_header.addStretch()
+                layout.addLayout(self.experiment_header)
+            else:
+                layout.addWidget(heading)
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -251,6 +259,7 @@ class MainWindow(QMainWindow):
         self.navigation.setCurrentRow(0)
         self.activity = QWidget()
         activity_row = QHBoxLayout(self.activity)
+        activity_row.setContentsMargins(8, 1, 8, 1)
         self.activity_meter = QProgressBar()
         self.activity_meter.setRange(0, 0)
         self.activity_meter.setTextVisible(False)
@@ -903,11 +912,9 @@ class MainWindow(QMainWindow):
 
     def _experiments(self):
         outer = self.layouts[2]
-        toolbar = QHBoxLayout()
-        outer.addLayout(toolbar)
+        toolbar = self.experiment_header
         toolbar.addWidget(self.button("Templates…", self.recall_recipe, control=True))
         toolbar.addWidget(self.button("Save batch as template…", self.save_recipe))
-        toolbar.addStretch()
         from ui.qt.widgets import CurrentPageTabs
 
         self.experiment_tabs = CurrentPageTabs()
@@ -1015,7 +1022,7 @@ class MainWindow(QMainWindow):
         self.queue = QTableWidget(0, 1)
         self.queue.setShowGrid(False)
         self.queue.verticalHeader().hide()
-        self.queue.verticalHeader().setDefaultSectionSize(46)
+        self.queue.verticalHeader().setDefaultSectionSize(36)
         self.queue.setHorizontalHeaderLabels(["Experiment name"])
         self.queue.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
@@ -1670,16 +1677,14 @@ class MainWindow(QMainWindow):
         self.apparatus = ApparatusView(
             self.plumbing, layout_path=self.client.root / "apparatus-layout.json"
         )
-        apparatus_toggle = QCheckBox("Show apparatus")
-        apparatus_toggle.setChecked(True)
-        apparatus_toggle.toggled.connect(self.apparatus.setVisible)
-        layout.addWidget(apparatus_toggle)
-        layout.addWidget(self.apparatus)
         self.queue_progress = QProgressBar()
         self.queue_progress.hide()
         layout.addWidget(self.queue_progress)
-        tabs = QTabWidget()
+        from ui.qt.widgets import CurrentPageTabs
+
+        tabs = CurrentPageTabs()
         layout.addWidget(tabs, 1)
+        tabs.addTab(self.apparatus, "Live apparatus")
         chart = QWidget()
         chart_layout = QVBoxLayout(chart)
         tabs.addTab(chart, "Measurement curve")

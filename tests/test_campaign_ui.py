@@ -105,6 +105,10 @@ class CampaignUITests(unittest.TestCase):
                 for record in state["records"]:
                     record["values"] += [5, 1]
                 page.timer.stop()
+                # Drain the final real status reply before injecting a different campaign.
+                self.wait(
+                    lambda: "campaign-status" not in w.pending and not page.map_busy
+                )
                 page.show_state(state)
                 page.axis_x.setCurrentIndex(0)
                 page.axis_y.setCurrentIndex(1)
