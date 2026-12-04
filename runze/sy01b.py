@@ -1,6 +1,8 @@
 # runze/sy01b.py
 
+import logging
 import math
+import time
 from dataclasses import dataclass
 from typing import Literal
 
@@ -9,6 +11,8 @@ from common.validation import require_integer_in_range, require_positive_finite_
 from .bus import RunzeBus
 from .device import RunzeDevice, RunzeStatus
 from .protocol import RawRunzeReply, split_u16_le
+
+logger = logging.getLogger(__name__)
 
 _SY01B_FACTORY_PASSWORD = bytes.fromhex("FF EE BB AA")
 
@@ -417,13 +421,28 @@ class SY01B(RunzeDevice):
         b3, b4 = split_u16_le(position, name="position")
 
         start_position = self.query_syringe_position() if wait else None
+        started = time.monotonic()
         reply = self._send_common(function=0x4E, b3=b3, b4=b4)
         self._require_status(reply, RunzeStatus.OK, RunzeStatus.TASK_EXECUTING)
 
         if wait:
-            self._confirm_syringe_position(
+            assert start_position is not None
+            actual = self._confirm_syringe_position(
                 target_position=position,
-                tolerance_steps=min(1, abs(position - start_position) // 100),
+                tolerance_steps=0
+                if position == 0
+                else min(
+                    _SY01B_POSITION_TOLERANCE_STEPS,
+                    abs(position - start_position) // 100,
+                ),
+            )
+            logger.info(
+                "Syringe move start=%s target=%s actual=%s delta=%s steps elapsed=%.3fs",
+                start_position,
+                position,
+                actual,
+                actual - position,
+                time.monotonic() - started,
             )
 
         return reply
@@ -532,15 +551,24 @@ class SY01B(RunzeDevice):
 
     def _confirm_syringe_position(
         self, target_position: int, *, tolerance_steps: int = 0
-    ) -> None:
+    ) -> int:
         self.wait_until_syringe_idle()
 
         actual_position = self.query_syringe_position()
+        if actual_position != target_position:
+            logger.warning(
+                "Syringe position discrepancy target=%s actual=%s tolerance=%s steps",
+                target_position,
+                actual_position,
+                tolerance_steps,
+            )
         if abs(actual_position - target_position) > tolerance_steps:
             raise RuntimeError(
                 f"SY01B stopped at syringe position {actual_position}; "
                 f"expected {target_position} ± {tolerance_steps} step."
             )
+
+        return actual_position
 
     def _confirm_valve_state(self, target_state: int) -> None:
         self.wait_until_valve_idle()

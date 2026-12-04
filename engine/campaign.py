@@ -246,7 +246,7 @@ def choose(engine, state):
         initial=initial,
     ):
         try:
-            name = f"BO {state['id']} · {len(state['records']) + 1}"
+            name = f"BO {state['id']} · {len(state['records']) + len(state.get('excluded', [])) + 1}"
             plan = build(engine, spec, values, name)
             key = signature(plan)
             if key in seen:
@@ -263,6 +263,50 @@ def choose(engine, state):
         except (ValueError, RuntimeError) as exc:
             error = str(exc)
     raise ValueError("No feasible, unused candidate within the limits: " + error)
+
+
+def commanded_values(spec, plan, requested):
+    total = math.fsum(t.nominal_volume_ml for t in plan.mixture_transfers)
+    fractions = {
+        str(source.source_stock_id): math.fsum(
+            t.nominal_volume_ml
+            for t in plan.mixture_transfers
+            if t.source_config_key == source.source_config_key
+        )
+        / total
+        for source in plan.sources
+        if source.source_stock_id is not None
+    }
+    return [
+        fractions[var["key"].split(":")[1]]
+        if var["key"].startswith("fraction:")
+        else value
+        for var, value in zip(spec["variables"], requested)
+    ]
+
+
+def exclude_interrupted_run(engine):
+    state = load(engine)
+    if not state or state["active"] is None:
+        raise ValueError("There is no interrupted run to exclude.")
+    workflow = engine.experiment.snapshot
+    if (
+        state["status"] not in {"failed", "stopped", "running", "paused"}
+        or workflow.workflow_phase not in {"ready", "inactive", "complete"}
+        or workflow.manual_play_state != "inactive"
+    ):
+        raise ValueError(
+            "Finish physical recovery and discard the paused queue before excluding this run."
+        )
+    # Keep the attempted plan and associated raw measurements for audit.
+    state.setdefault("excluded", []).append(state["active"])
+    state["active"] = None
+    state["status"] = "stopped"
+    state["message"] = (
+        "Interrupted run excluded from the model. Resume to continue with completed observations."
+    )
+    save(engine, state)
+    return state
 
 
 def record(engine, state):
@@ -294,11 +338,21 @@ def record(engine, state):
         {k: v for k, v in active.items() if k != "plan"}
         | {
             "target": sum(values) / len(values),
+            "requested_values": active["values"],
+            "values": commanded_values(state["spec"], plan, active["values"]),
+            "volume_basis": "nominal syringe steps",
             "measurement_ids": [m.measurement_id for _, m in matches],
             "mixture_id": matches[0][0].mixture_id,
             "settings": asdict(plan.measurement_settings),
             "commanded_volumes_ml": {
-                t.source_config_key: t.nominal_volume_ml for t in plan.mixture_transfers
+                key: math.fsum(
+                    t.nominal_volume_ml
+                    for t in plan.mixture_transfers
+                    if t.source_config_key == key
+                )
+                for key in dict.fromkeys(
+                    t.source_config_key for t in plan.mixture_transfers
+                )
             },
         }
     )
@@ -313,8 +367,24 @@ def run(engine, spec=None, *, resume=False, finish_current=False):
         )
     old = load(engine)
     if resume:
-        if not old or old["status"] in {"completed", "failed", "stopped"}:
+        if not old or old["status"] == "completed":
             raise ValueError("There is no resumable campaign.")
+        workflow = engine.experiment.snapshot
+        if workflow.workflow_phase == "recovery_required":
+            raise ValueError("Complete physical recovery before resuming the campaign.")
+        if (
+            old["status"] in {"failed", "stopped"}
+            and old["active"]
+            and old["active"]["execution"] != "selected"
+        ):
+            raise ValueError(
+                "Inspect the interrupted run, complete recovery, then exclude it before resuming."
+            )
+        if old["active"] is None and (
+            workflow.workflow_phase not in {"ready", "inactive", "complete"}
+            or workflow.manual_play_state != "inactive"
+        ):
+            raise ValueError("Finish recovery/cleanup before resuming the campaign.")
         state = old
     else:
         if old and old["status"] not in {"completed", "failed", "stopped"}:

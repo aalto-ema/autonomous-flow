@@ -44,6 +44,26 @@ def campaign_spec():
 
 
 class CampaignAnalysisTests(unittest.TestCase):
+    def test_model_uses_step_rounded_fractions_and_keeps_settings(self):
+        from engine.campaign import commanded_values
+
+        plan = SimpleNamespace(
+            sources=[SimpleNamespace(source_stock_id=7, source_config_key="a")],
+            mixture_transfers=[
+                SimpleNamespace(
+                    source_config_key="a", nominal_volume_ml=0.100833333333
+                ),
+                SimpleNamespace(source_config_key="water", nominal_volume_ml=0.2),
+                SimpleNamespace(source_config_key="water", nominal_volume_ml=0.2),
+            ],
+        )
+        requested = [0.2, 0.5]
+        spec = {"variables": [{"key": "fraction:7"}, {"key": "potential_v"}]}
+        values = commanded_values(spec, plan, requested)
+        self.assertAlmostEqual(values[0], 0.100833333333 / 0.500833333333)
+        self.assertEqual(values[1], 0.5)
+        self.assertEqual(requested, [0.2, 0.5])
+
     def test_tail_uses_time_weighted_complete_window(self):
         curve = SimpleNamespace(x_values=(0, 1, 1.5, 3), currents_ua=(0, 2, 3, 6))
         self.assertAlmostEqual(
@@ -240,6 +260,49 @@ class CampaignEngineTests(unittest.TestCase):
         self.assertEqual(next_state["status"], "completed")
         self.assertNotEqual(state["id"], next_state["id"])
         self.assertEqual(len(self.engine.experiment.list_saved_experiment_runs()), 8)
+
+    def test_clean_stop_can_resume_without_repeating_completed_runs(self):
+        original = self.engine.run_queue
+
+        def stop_after_run(**kwargs):
+            value = original(**kwargs)
+            self.engine._campaign_stop.set()
+            return value
+
+        with patch.object(self.engine, "run_queue", side_effect=stop_after_run):
+            state = self.engine.invoke(
+                "engine", "run_campaign", kwargs={"spec": campaign_spec()}
+            )
+        self.assertEqual(state["status"], "stopped")
+        first = state["records"][0]
+        state = self.engine.invoke("engine", "run_campaign", kwargs={"resume": True})
+        self.assertEqual(state["status"], "completed")
+        self.assertEqual(state["records"][0], first)
+        self.assertEqual(len(self.engine.experiment.list_saved_experiment_runs()), 4)
+
+    def test_failed_attempt_requires_explicit_exclusion_before_resume(self):
+        with patch.object(
+            self.engine, "run_queue", side_effect=RuntimeError("failure")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "failure"):
+                self.engine.invoke(
+                    "engine", "run_campaign", kwargs={"spec": campaign_spec()}
+                )
+        state = self.engine.campaign_status()
+        failed_name = state["active"]["name"]
+        with self.assertRaisesRegex(ValueError, "exclude"):
+            self.engine.invoke("engine", "run_campaign", kwargs={"resume": True})
+        self.engine.experiment._workflow_phase = "recovery_required"
+        with self.assertRaisesRegex(ValueError, "recovery"):
+            self.engine.invoke("engine", "exclude_interrupted_campaign_run")
+        self.engine.experiment._workflow_phase = "inactive"
+        state = self.engine.invoke("engine", "exclude_interrupted_campaign_run")
+        self.assertEqual(state["excluded"][0]["name"], failed_name)
+        self.assertIsNone(state["active"])
+        state = self.engine.invoke("engine", "run_campaign", kwargs={"resume": True})
+        self.assertEqual(state["status"], "completed")
+        self.assertNotIn(failed_name, [r["name"] for r in state["records"]])
+        self.assertEqual(len(self.engine.experiment.list_saved_experiment_runs()), 4)
 
     def test_pause_resume_does_not_repeat_acquisition(self):
         original = self.engine.run_queue

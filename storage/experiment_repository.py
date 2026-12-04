@@ -779,7 +779,12 @@ class ExperimentRepository:
         normalized_components = _validate_components(components)
         if commanded_volumes_ml is not None:
             for component in normalized_components:
-                value = commanded_volumes_ml[component.source_config_key]
+                source_key = component.source_config_key
+                if source_key is None:
+                    raise ValueError(
+                        "A source configuration key is required for commanded volumes"
+                    )
+                value = commanded_volumes_ml[source_key]
                 require_non_negative_finite_number(value, name="commanded_volume_ml")
 
         with self._connection() as connection, connection:
@@ -863,7 +868,9 @@ class ExperimentRepository:
                         (
                             float(total_volume_ml) * component.fraction
                             if commanded_volumes_ml is None
-                            else commanded_volumes_ml[component.source_config_key]
+                            else commanded_volumes_ml[
+                                cast(str, component.source_config_key)
+                            ]
                         ),
                         component.selector_port,
                         component.source_config_key,

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QPushButton,
+    QMessageBox,
     QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
@@ -193,6 +194,8 @@ class CampaignPage(QWidget):
                     callback=lambda _: self.finished(),
                 )
             )
+        exclude = recovery.addAction("Exclude interrupted campaign run…")
+        exclude.triggered.connect(self.exclude_interrupted)
         wash = recovery.addAction("Wash / empty lines…")
         wash.triggered.connect(lambda: self.w.go(5))
         prime = recovery.addAction("Re-prime sources")
@@ -468,6 +471,21 @@ class CampaignPage(QWidget):
             )
         except Exception as exc:
             self.status.setText(str(exc))
+
+    def exclude_interrupted(self):
+        if (
+            QMessageBox.question(
+                self,
+                "Exclude interrupted run",
+                "After physical recovery, exclude the unfinished attempt from the model? Its saved measurements and attempted conditions remain in the campaign archive. Completed observations remain available when you resume.",
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            self.w.call(
+                "engine",
+                "exclude_interrupted_campaign_run",
+                callback=lambda _: self.finished(),
+            )
 
     def resume(self):
         self.sections.setCurrentIndex(1)

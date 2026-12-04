@@ -51,6 +51,23 @@ class BackendRegressionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             syringe._confirm_syringe_position(1)
 
+    def test_emptying_cannot_carry_one_step_into_the_next_component(self):
+        syringe = object.__new__(SY01B)
+        syringe.wait_until_syringe_idle = lambda: None
+        syringe._send_common = lambda **kwargs: None
+        syringe._require_status = lambda *args: None
+        positions = iter((500, 1))
+        syringe.query_syringe_position = lambda: next(positions)
+        with self.assertLogs("runze.sy01b", level="WARNING") as logs:
+            with self.assertRaises(RuntimeError):
+                syringe.move_plunger_to_position(0)
+        self.assertIn("actual=1", logs.output[0])
+        positions = iter((0, 499))
+        with self.assertLogs("runze.sy01b", level="INFO") as logs:
+            syringe.move_plunger_to_position(500)
+        self.assertTrue(any("elapsed=" in item for item in logs.output))
+        self.assertTrue(any("actual=499" in item for item in logs.output))
+
     def test_busy_hardware_blocks_new_motion(self):
         controller = RunzeController()
         controller._bus = SimpleNamespace(connected=True)

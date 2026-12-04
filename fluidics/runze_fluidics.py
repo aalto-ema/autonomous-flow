@@ -13,6 +13,7 @@ from fluidics.runze_plumbing import RunzePlumbingConfig, SelectorPortConfig
 from runze.sv07m import SV07M
 from runze.sy01b import (
     SY01B,
+    SY01B_MAX_STEPS,
     SY01B_MAX_DYNAMIC_SPEED_RPM,
     SY01B_MIN_DYNAMIC_SPEED_RPM,
     syringe_steps_from_volume_ml,
@@ -156,7 +157,7 @@ def _mixture_transfer_specs(
 def validate_minimum_strokes(transfers, capacity_ml, minimum_stroke_ml):
     for transfer in transfers:
         minimum_steps = transfer.syringe_steps // transfer.liquid_stroke_count
-        minimum_ml = minimum_steps * capacity_ml / 6000
+        minimum_ml = minimum_steps * capacity_ml / SY01B_MAX_STEPS
         if minimum_ml + 1e-12 < minimum_stroke_ml:
             raise ValueError(
                 f"{transfer.source_config_key}: an individual stroke is {minimum_ml:g} mL, below the configured {minimum_stroke_ml:g} mL minimum. Use a more dilute stock or a larger recipe."

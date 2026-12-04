@@ -24,3 +24,5 @@ Reference copies of vendor documentation used by this project:
 - [Architecture and migration](migration/README.md)
 - [Hardware validation](migration/hardware-validation.md)
 - [Operator workflow review and proposed bench features](ui-redesign/operator-review/README.md)
+
+- [Code review assessment and reliability follow-up (4 December 2026)](code-review-2026-12-04.md)

@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
@@ -3603,9 +3603,28 @@ class ExperimentController:
             )
         return route_volume_ml
 
-    @staticmethod
-    def _plan_volume_context(plan: ExperimentPlan) -> dict[str, object]:
+    def _plan_volume_context(self, plan: ExperimentPlan) -> dict[str, object]:
+        commanded_total = math.fsum(t.nominal_volume_ml for t in plan.mixture_transfers)
+        commanded_sources = [
+            replace(
+                source,
+                fraction=math.fsum(
+                    t.nominal_volume_ml
+                    for t in plan.mixture_transfers
+                    if t.source_config_key == source.source_config_key
+                )
+                / commanded_total,
+            )
+            for source in plan.sources
+            if commanded_total > 0
+        ]
         return {
+            "commanded_substance_concentrations": [
+                asdict(value)
+                for value in self._plan_substance_concentrations(commanded_sources)
+            ]
+            if commanded_total > 0
+            else None,
             "workflow_kind": plan.workflow_kind,
             "measurement_count": plan.measurement_count,
             "between_measurement_displacement_volume_ml": (

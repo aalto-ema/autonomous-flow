@@ -26,6 +26,22 @@ class ReviewRegressions(unittest.TestCase):
             self.assertTrue(direct_command(name))
         self.assertFalse(direct_command("prepare_mixture"))
 
+    def test_commanded_volume_requires_an_identifiable_source(self):
+        from storage.experiment_repository import ExperimentRepository, MixtureComponent
+
+        with tempfile.TemporaryDirectory() as root:
+            repo = ExperimentRepository(Path(root) / "workspace.sqlite3")
+            setup = repo.find_or_create_source_setup(source_stock_ids=())
+            with self.assertRaisesRegex(ValueError, "source configuration key"):
+                repo.create_mixture(
+                    source_setup_id=setup,
+                    total_volume_ml=1,
+                    components=[MixtureComponent(source_stock_id=1, fraction=1)],
+                    source_configuration_revision=0,
+                    protocol_snapshot={},
+                    commanded_volumes_ml={"water": 1},
+                )
+
     def test_inventory_rejects_first_underfunded_experiment(self):
         from engine.service import ExperimentEngine
         from types import SimpleNamespace
@@ -126,6 +142,8 @@ class ReviewRegressions(unittest.TestCase):
         from analysis.proposals import propose
 
         bounds = [(0.25, 0.25)]
-        np.testing.assert_array_equal(propose(bounds, 0.25, [], strategy="explore"), [0.25])
+        np.testing.assert_array_equal(
+            propose(bounds, 0.25, [], strategy="explore"), [0.25]
+        )
         with self.assertRaisesRegex(ValueError, "already been measured"):
             propose(bounds, 0.25, [([0.25], 1.0)], strategy="explore")

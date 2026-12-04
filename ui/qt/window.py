@@ -78,6 +78,7 @@ _POLL_TASKS = frozenset({"snapshot", "events", "live-points", "campaign-status"}
 
 class MainWindow(QMainWindow):
     # Constructed by the setup/results page builders.
+    selection_timer: QTimer
     port_count_note: QLabel
     port: QComboBox
     source_hint: QLabel

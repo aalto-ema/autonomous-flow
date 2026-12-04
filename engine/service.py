@@ -622,6 +622,11 @@ class ExperimentEngine:
 
         return load(self)
 
+    def exclude_interrupted_campaign_run(self):
+        from engine.campaign import exclude_interrupted_run
+
+        return exclude_interrupted_run(self)
+
     def run_campaign(self, *, spec=None, resume=False, finish_current=False):
         from engine.campaign import run
 

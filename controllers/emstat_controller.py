@@ -6,6 +6,7 @@ import logging
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -95,7 +96,7 @@ class EmStatLoadedMeasurement:
     measurement_name: str | None
     measurement_type: EmStatMeasurementType
     measurement_title: str
-    timestamp: str
+    timestamp: str | datetime | None
     series: tuple[EmStatLoadedSeries, ...]
 
     @property
