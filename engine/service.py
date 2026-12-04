@@ -239,9 +239,14 @@ class ExperimentEngine:
     def prepare_simulation_example(self):
         if not self.simulation:
             raise ValueError("Examples can initialise bottles only in Simulation mode.")
-        if self.experiment.snapshot.workflow_phase not in {"ready", "inactive"}:
+        if self.experiment.snapshot.workflow_phase not in {
+            "ready",
+            "inactive",
+            "complete",
+        }:
             raise ValueError(
-                "Finish or recover the current experiment before loading an example."
+                "Finish the current experiment, or open Maintenance → "
+                "Record completed recovery inspection before loading an example."
             )
         if not self.runze.connected:
             self.runze.connect(port="simulation")

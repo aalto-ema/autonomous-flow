@@ -121,6 +121,27 @@ class RedesignTests(unittest.TestCase):
             finally:
                 engine.close()
 
+    def test_example_can_load_after_acknowledged_recovery(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
+            engine = ExperimentEngine(Path(directory), simulate=True)
+            try:
+                engine.prepare_simulation_example()
+                engine.configure_simulation(speed="fast", fail_next_transfer=True)
+                with self.assertRaisesRegex(RuntimeError, "partial movement"):
+                    engine.runze.aspirate(volume_ml=0.1, rpm=10, source="inlet")
+                engine.runze.disconnect()
+                self.assertEqual(
+                    engine.experiment.snapshot.workflow_phase, "recovery_required"
+                )
+                with self.assertRaisesRegex(ValueError, "Maintenance"):
+                    engine.prepare_simulation_example()
+                engine.experiment.acknowledge_experiment_recovery()
+                self.assertEqual(engine.experiment.snapshot.workflow_phase, "complete")
+                self.assertTrue(engine.prepare_simulation_example())
+                self.assertTrue(engine.runze.connected)
+            finally:
+                engine.close()
+
     def test_simulation_fault_and_profile_expansion(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
             engine = ExperimentEngine(Path(directory), simulate=True)

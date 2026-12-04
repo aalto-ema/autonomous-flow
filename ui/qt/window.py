@@ -1380,6 +1380,29 @@ class MainWindow(QMainWindow):
                 "Water-only simulation example loaded. Review the method, then choose Review delivery plan on Recipe."
             )
 
+        if (
+            self.snapshot
+            and self.snapshot.experiment.workflow_phase == "recovery_required"
+        ):
+            if (
+                QMessageBox.question(
+                    self,
+                    "Recover interrupted simulation",
+                    "An earlier simulated experiment was interrupted. Clear its recovery "
+                    "checkpoint and load the water-only example? Saved measurements are kept. "
+                    "No physical instruments are affected.",
+                )
+                == QMessageBox.StandardButton.Yes
+            ):
+                self.call(
+                    "experiment",
+                    "acknowledge_experiment_recovery",
+                    callback=lambda _: self.call(
+                        "engine", "prepare_simulation_example", callback=ready
+                    ),
+                )
+            return
+
         self.call("engine", "prepare_simulation_example", callback=ready)
 
     def append_recipe(self, name, values, conditions=None):
