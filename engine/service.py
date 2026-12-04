@@ -450,6 +450,14 @@ class ExperimentEngine:
                 raise RuntimeError(
                     "Inspect and complete recovery before starting another experiment"
                 )
+            if target == "experiment" and name == "wash_all_lines":
+                campaign = self.campaign_status()
+                if campaign and campaign["status"] not in {
+                    "completed",
+                    "failed",
+                    "stopped",
+                }:
+                    raise RuntimeError("Finish or stop the campaign before washing.")
             if target == "experiment" and name in {
                 "prepare_mixture",
                 "run_experiment",

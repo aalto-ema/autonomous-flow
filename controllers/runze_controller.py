@@ -625,6 +625,33 @@ class RunzeController:
             ),
         )
 
+    def _wash_all_lines(self, *, source_ports, rpm, cleanup, water_primed):
+        def wash(fluidics):
+            if not water_primed:
+                fluidics.prime_selected_liquid_source_lines(
+                    source_ports=(), rpm=rpm, prime_water=True
+                )
+            fluidics.rinse_mixing_vessel(
+                rinse_volume_ml=cleanup.mixing_rinse_volume_ml,
+                rpm=rpm,
+                cycles=cleanup.mixing_rinse_cycles,
+            )
+            fluidics.flush_working_destination_routes(
+                rinse_volume_ml=cleanup.flow_cell_rinse_through_volume_ml, rpm=rpm
+            )
+            if source_ports:
+                fluidics.rinse_source_lines_with_water(
+                    source_ports=source_ports,
+                    additional_volume_ml=cleanup.source_line_additional_rinse_volume_ml,
+                    rpm=rpm,
+                )
+
+        return self._run_sequence_operation(
+            operation="washing all liquid paths",
+            action=wash,
+            emergency_stopped_message="Line wash interrupted",
+        )
+
     def flush_working_destination_routes(
         self, *, rinse_volume_ml: float, rpm: int, flush_cycles: int = 1
     ) -> RunzeSnapshot:

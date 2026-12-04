@@ -887,6 +887,86 @@ class ExperimentController:
                 self._workflow_phase = "sources_recovered"
             self._finish_physical_success(last_operation="source recovery completed")
 
+    def wash_all_lines(self, *, water_primed: bool):
+        """Wash every configured liquid path to waste before the final air purge."""
+        if not isinstance(water_primed, bool):
+            raise ValueError(
+                "Confirm the inspected water line condition before washing."
+            )
+        self._require_no_prepared_mixture("wash all lines")
+        self._require_no_pending_line_maintenance("wash all lines")
+        if self.snapshot.manual_play_state != "inactive":
+            raise RuntimeError("Finish or stop the experiment queue before washing.")
+        if self._plumbing.mixing_vessel is None or any(
+            p.destination_kind == "other" for p in self._plumbing.destinations
+        ):
+            raise RuntimeError(
+                "The automatic wash requires the mixing vessel, cell and waste layout. Review the connected ports before washing."
+            )
+        status = self.runze_controller.refresh_status()
+        if (
+            status.syringe.position != 0
+            or status.syringe_state != "ready"
+            or status.selector_state != "ready"
+        ):
+            raise RuntimeError(
+                "Check selector alignment and empty the syringe to waste before washing."
+            )
+        plan = self.maintenance_plan
+        rpm = plan.handling_rpm if plan else 10
+        cleanup = (
+            plan.cleanup_settings
+            if plan
+            else ExperimentCleanupSettings(1.0, 1, 1.0, 0.1)
+        )
+        ports = tuple(
+            p.number for p in self._plumbing.liquid_sources if p != self._plumbing.water
+        )
+        pending = _PendingLineMaintenance(
+            source_ports=ports,
+            handling_rpm=rpm,
+            additional_rinse_volume_ml=cleanup.source_line_additional_rinse_volume_ml,
+        )
+        self._acquire_operation(
+            state="line_maintenance", operation="washing all liquid paths to waste"
+        )
+        try:
+            self._mark_operation_started("washing all liquid paths to waste")
+            self.runze_controller._wash_all_lines(
+                source_ports=ports, rpm=rpm, cleanup=cleanup, water_primed=water_primed
+            )
+            with self._state_lock:
+                self._pending_line_maintenance = pending
+                self._line_maintenance_phase = self._workflow_phase = "sources_rinsed"
+                self._set_line_state_locked(
+                    self._plumbing.water.number,
+                    "primed",
+                    reason="Water supplied the wash",
+                    source_stock_id=next(
+                        (
+                            e.source_stock_id
+                            for e in self._source_configuration.entries
+                            if e.selector_port == self._plumbing.water.number
+                        ),
+                        None,
+                    ),
+                )
+                for port in ports:
+                    self._set_line_state_locked(
+                        port, "unknown", reason="Line contains rinse water"
+                    )
+        except BaseException as error:
+            with self._state_lock:
+                for source in self._plumbing.liquid_sources:
+                    self._set_line_state_locked(
+                        source.number, "unknown", reason="Wash interrupted"
+                    )
+            self._finish_with_error(error)
+            raise
+        self._finish_physical_success(
+            last_operation="all paths rinsed; awaiting water inlet relocation"
+        )
+
     def rinse_recovered_source_lines(self) -> None:
         """Water-rinse the non-water source lines captured by maintenance."""
         pending = self._require_line_maintenance_phase("sources_recovered")
@@ -3427,13 +3507,15 @@ class ExperimentController:
                 self._line_maintenance_phase = cast(
                     LineMaintenancePhase, persisted.workflow_phase
                 )
-                if plan is None:
-                    raise ValueError("Saved maintenance checkpoint has no plan")
+                if plan is None and persisted.workflow_phase != "sources_rinsed":
+                    raise ValueError("Saved recovery checkpoint has no plan")
                 self._pending_line_maintenance = _PendingLineMaintenance(
                     source_ports=persisted.maintenance_source_ports,
-                    handling_rpm=plan.handling_rpm,
+                    handling_rpm=plan.handling_rpm if plan else 10,
                     additional_rinse_volume_ml=(
                         plan.cleanup_settings.source_line_additional_rinse_volume_ml
+                        if plan
+                        else 0.1
                     ),
                 )
             elif persisted.workflow_phase == "recovery_required":

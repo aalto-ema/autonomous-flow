@@ -2430,7 +2430,7 @@ class RunzeFluidics:
         """Air-empty selected non-water source lines and water, then SY01B OUT."""
         require_positive_integer(rpm, name="rpm")
 
-        sources = self._ordered_non_water_sources(source_ports)
+        sources = self._ordered_non_water_sources(source_ports) if source_ports else ()
         route_plans = self._build_route_plans(
             source_lines=(*sources, self._plumbing.water), extra_volume_ml=0.0
         )

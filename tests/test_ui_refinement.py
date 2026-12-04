@@ -122,6 +122,78 @@ class SimulationRefinementTests(unittest.TestCase):
             finally:
                 engine.close()
 
+    def test_manual_stroke_limits_keep_status_and_allow_next_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            engine = ExperimentEngine(Path(directory), simulate=True)
+            try:
+                pump = engine.runze
+                pump.connect()
+                with self.assertRaisesRegex(ValueError, "Available to dispense: 0 mL"):
+                    pump.dispense(volume_ml=0.1, rpm=10, destination="outlet")
+                self.assertEqual(engine.experiment.snapshot.workflow_phase, "inactive")
+                self.assertEqual(pump._syringe.trace, [])
+                pump.aspirate(volume_ml=5, rpm=10, source="inlet")
+                with self.assertRaisesRegex(ValueError, "Available to aspirate: 0 mL"):
+                    pump.aspirate(volume_ml=0.1, rpm=10, source="inlet")
+                self.assertEqual(len(pump._syringe.trace), 1)
+                self.assertEqual(
+                    pump.dispense(
+                        volume_ml=5, rpm=10, destination="outlet"
+                    ).syringe.position,
+                    0,
+                )
+            finally:
+                engine.close()
+
+    def test_whole_apparatus_wash_resumes_purge_after_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            engine = ExperimentEngine(Path(directory), simulate=True)
+            try:
+                engine.runze.connect()
+                engine.invoke(
+                    "experiment", "wash_all_lines", kwargs={"water_primed": False}
+                )
+                s = engine.experiment.snapshot
+                self.assertEqual(s.workflow_phase, "sources_rinsed")
+                self.assertEqual(
+                    set(s.line_maintenance_source_ports),
+                    {
+                        p.number
+                        for p in engine.plumbing.liquid_sources
+                        if p != engine.plumbing.water
+                    },
+                )
+            finally:
+                engine.close()
+            engine = ExperimentEngine(Path(directory), simulate=True)
+            try:
+                engine.runze.connect()
+                engine.invoke("experiment", "air_empty_maintained_source_lines")
+                self.assertTrue(
+                    all(
+                        p.status == "air_filled"
+                        for p in engine.experiment.snapshot.priming
+                    )
+                )
+                self.assertEqual(engine.experiment.snapshot.workflow_phase, "complete")
+                self.assertEqual(engine.runze.last_snapshot.syringe.position, 0)
+                engine.runze._syringe.fail_next = True
+                with self.assertRaisesRegex(RuntimeError, "partial movement"):
+                    engine.invoke(
+                        "experiment", "wash_all_lines", kwargs={"water_primed": True}
+                    )
+                self.assertEqual(
+                    engine.experiment.snapshot.workflow_phase, "recovery_required"
+                )
+                self.assertTrue(
+                    all(
+                        p.status == "unknown"
+                        for p in engine.experiment.snapshot.priming
+                    )
+                )
+            finally:
+                engine.close()
+
     def test_graph_routes_follow_edited_connections_in_both_directions(self):
         edges = default_connections(RUNZE_PLUMBING)
         nodes = {e[k] for e in edges for k in ("source", "target")}

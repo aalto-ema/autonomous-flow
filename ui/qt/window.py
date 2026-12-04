@@ -2221,6 +2221,16 @@ class MainWindow(QMainWindow):
     def _maintenance(self):
         layout = self.layouts[5]
         self.recovery_note = self.note(layout, "Checking workflow state…")
+        wash = self.group("Wash all lines and leave them air-filled", layout)
+        self.note(
+            wash,
+            "After a stop, complete any required recovery inspection. The pump washes the mixing vessel, cell, waste routes and every stock line, then waits for you to move the water inlet.",
+        )
+        wash.addWidget(self.button("Wash all lines to waste…", self.wash_all_lines))
+        self.purge_button = self.button(
+            "Continue with air purge…", self.confirm_air_purge
+        )
+        wash.addWidget(self.purge_button)
         procedures = (
             (
                 "1  Recover liquid",
@@ -2238,7 +2248,7 @@ class MainWindow(QMainWindow):
                 "3  Empty with air",
                 "Clear liquid from maintained lines using air after rinsing. Inspect the apparatus before its next use.",
                 "Empty maintained lines",
-                lambda: self.call("experiment", "air_empty_maintained_source_lines"),
+                self.confirm_air_purge,
             ),
         )
         for title, description, action, callback in procedures:
@@ -2273,6 +2283,51 @@ class MainWindow(QMainWindow):
             )
         recovery.addWidget(self.button("Re-prime sources", self.reprime_sources))
         layout.addStretch()
+
+    def wash_all_lines(self):
+        ports = (
+            ", ".join(
+                f"{p.number} ({p.label})"
+                for p in self.plumbing.liquid_sources
+                if p != self.plumbing.water
+            )
+            or "none"
+        )
+        prompt = QMessageBox(self)
+        prompt.setWindowTitle("Prepare all lines for washing")
+        prompt.setText(
+            f"Secure stock tube ends above waste: {ports}. Place the water inlet in clean rinse water."
+        )
+        prompt.setInformativeText(
+            "Confirm the mixing vessel and syringe are empty, the common line, vessel line and syringe outlet are air-filled, the outlet can draw air, and the cell permits air. Route all effluents to waste. Select the inspected water line condition to start."
+        )
+        wet = prompt.addButton(
+            "Wash · water line primed", QMessageBox.ButtonRole.AcceptRole
+        )
+        dry = prompt.addButton(
+            "Prime water line and wash", QMessageBox.ButtonRole.AcceptRole
+        )
+        cancel = prompt.addButton(QMessageBox.StandardButton.Cancel)
+        prompt.setDefaultButton(cancel)
+        prompt.exec()
+        if prompt.clickedButton() in (wet, dry):
+            self.call(
+                "experiment",
+                "wash_all_lines",
+                {"water_primed": prompt.clickedButton() == wet},
+                callback=lambda _: self.confirm_air_purge(),
+            )
+
+    def confirm_air_purge(self):
+        if (
+            QMessageBox.question(
+                self,
+                "Move the water inlet before purging",
+                "Remove the water inlet from the rinse water. Secure it and all stock tube ends above waste. Start the automatic air purge? You can resume this step from Maintenance.",
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            self.call("experiment", "air_empty_maintained_source_lines")
 
     def reprime_sources(self):
         self.run(
@@ -2620,6 +2675,9 @@ class MainWindow(QMainWindow):
         self.next_page_index = page
         self.continue_button.setText(action)
         self.next_step.setText(hint)
+        self.purge_button.setEnabled(
+            e.workflow_phase == "sources_rinsed" and not s.busy
+        )
         self.recovery_note.setText(
             f"Workflow: {e.workflow_phase}. Source maintenance: {e.line_maintenance_phase}. "
             + (e.error_message or s.error or "")
