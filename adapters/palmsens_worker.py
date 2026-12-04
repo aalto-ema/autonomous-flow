@@ -111,7 +111,17 @@ class PalmSensWorker:
 
     @property
     def connected(self):
+        if self._connected and not self._process.is_alive():
+            self.faulted = True
         return self._connected and not self.faulted
+
+    def _require_worker_alive(self):
+        if not self._process.is_alive():
+            self.faulted = True
+            raise RuntimeError(
+                "PalmSens SDK worker exited; physical stop is unconfirmed. "
+                "Inspect the instrument and recover the worker."
+            )
 
     @property
     def abort_available(self):
@@ -127,12 +137,12 @@ class PalmSensWorker:
         if not self._lock.acquire(blocking=False):
             raise RuntimeError("PalmSens is already in use")
         try:
+            self._require_worker_alive()
             self._normal.send((name, kwargs))
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 if not self._normal.poll(min(0.1, max(0, deadline - time.monotonic()))):
-                    if not self._process.is_alive():
-                        raise RuntimeError("PalmSens SDK worker exited")
+                    self._require_worker_alive()
                     continue
                 kind, value = self._normal.recv()
                 if kind == "data" and on_data:
@@ -172,14 +182,22 @@ class PalmSensWorker:
         with self._control_lock:
             if self._abort_timed_out:
                 raise RuntimeError("Previous abort is unconfirmed; recover the worker")
-            if not self._process.is_alive():
-                raise RuntimeError("PalmSens worker exited; stop unconfirmed")
-            self._control.send("abort")
-            if self._control.poll(1):
-                kind, value = self._control.recv()
-                if kind == "error":
-                    raise RuntimeError(value)
-                return value
+            self._require_worker_alive()
+            try:
+                self._control.send("abort")
+                if self._control.poll(1):
+                    kind, value = self._control.recv()
+                    if kind != "result":
+                        self.faulted = True
+                        raise RuntimeError(f"PalmSens stop unconfirmed: {value}")
+                    return value
+            except (EOFError, OSError) as error:
+                self.faulted = True
+                self._abort_timed_out = True
+                raise RuntimeError(
+                    "PalmSens stop connection was lost; stop unconfirmed. "
+                    "Inspect the instrument and recover the worker."
+                ) from error
             self.faulted = True
             self._abort_timed_out = True
             raise TimeoutError("PalmSens abort unconfirmed; inspect instrument")
