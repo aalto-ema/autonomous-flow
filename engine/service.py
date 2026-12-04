@@ -285,9 +285,22 @@ class ExperimentEngine:
             raise ValueError(
                 "Disconnect both instruments before changing physical plumbing."
             )
-        if self.experiment.snapshot.workflow_phase not in {"ready", "inactive", "complete"}:
+        phase = self.experiment.snapshot.workflow_phase
+        if phase not in {"ready", "inactive", "complete"}:
+            if self.simulation:
+                action = "To discard this virtual sample, choose Maintenance → Reset stopped simulation."
+            elif phase in {"prepared", "flow_completed"}:
+                action = "With the instruments connected and tubing still in its original configuration, use Manual controls → Clean prepared mixture."
+            elif phase == "sources_recovered":
+                action = "With the pump connected, use Maintenance → Rinse lines, then Empty maintained lines."
+            elif phase == "sources_rinsed":
+                action = (
+                    "With the pump connected, use Maintenance → Empty maintained lines."
+                )
+            else:
+                action = "Inspect the apparatus and complete physical recovery, then choose Maintenance → Record completed recovery inspection."
             raise ValueError(
-                "Complete recovery and clear any prepared mixture before changing plumbing."
+                f"Plumbing edits are blocked while Workflow is {phase}. {action}"
             )
         profile = parse_plumbing(payload)
         if self.simulation:
