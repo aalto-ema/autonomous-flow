@@ -937,6 +937,17 @@ class RunzeController:
             self._sequence_discard_requested = False
             self._sequence_condition.notify_all()
 
+    def _replace_plumbing(self, profile):
+        with self._state_lock:
+            self._plumbing = profile
+            if self._syringe is not None and self._selector is not None:
+                self._fluidics = RunzeFluidics(
+                    syringe=self._syringe,
+                    selector=self._selector,
+                    plumbing=profile,
+                    run_step=self._run_sequence_step,
+                )
+
     def _invalidate_status(self) -> None:
         with self._state_lock:
             self._last_snapshot = None

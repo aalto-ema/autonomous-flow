@@ -281,9 +281,16 @@ class ExperimentEngine:
             raise ValueError(
                 "Finish or stop the active operation before changing plumbing."
             )
-        if not self.simulation and (self.runze.connected or self.emstat.connected):
+        campaign = self.campaign_status()
+        if self.experiment.snapshot.manual_play_state in {
+            "running",
+            "pause_requested",
+            "paused",
+        } or (
+            campaign and campaign["status"] not in {"completed", "failed", "stopped"}
+        ):
             raise ValueError(
-                "Disconnect both instruments before changing physical plumbing."
+                "Finish or stop the queue or campaign before changing plumbing."
             )
         phase = self.experiment.snapshot.workflow_phase
         if phase not in {"ready", "inactive", "complete"}:
@@ -303,11 +310,8 @@ class ExperimentEngine:
                 f"Plumbing edits are blocked while Workflow is {phase}. {action}"
             )
         profile = parse_plumbing(payload)
-        if self.simulation:
-            if self.runze.connected:
-                self.runze.disconnect()
-            if self.emstat.connected:
-                self.emstat.disconnect()
+        if profile == self.plumbing:
+            return True
         current = self.repository.load_current_source_configuration()
         previous = {p.number: p for p in self.plumbing.liquid_sources}
         assignments = {e.selector_port: e for e in current.entries}
@@ -317,10 +321,18 @@ class ExperimentEngine:
             else SourceConfigurationEntry(p.number, p.key, None, p.key == "water")
             for p in profile.liquid_sources
         )
-        self.repository.replace_current_source_configuration(
-            entries=entries, expected_revision=current.revision
-        )
         save_plumbing(self.root, profile)
+        try:
+            saved = self.repository.replace_current_source_configuration(
+                entries=entries, expected_revision=current.revision
+            )
+        except Exception:
+            save_plumbing(self.root, self.plumbing)
+            raise
+        self.runze._replace_plumbing(profile)
+        self.experiment._replace_plumbing(profile, saved, simulation=self.simulation)
+        self.plumbing = profile
+        self._refresh_protocol_sources()
         return True
 
     def _refresh_protocol_sources(self):

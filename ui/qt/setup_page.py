@@ -127,7 +127,7 @@ def build_setup(w):
         w.button("Edit tubing connections…", edit_connections, control=True)
     )
     used = len(w.plumbing.selector_ports)
-    w.note(
+    w.port_count_note = w.note(
         apparatus_layout,
         f"{used} of 10 selector ports assigned · {10 - used} available. Add a stock bottle on an unused port in the editor.",
     )

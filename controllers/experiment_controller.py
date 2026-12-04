@@ -664,6 +664,31 @@ class ExperimentController:
         finally:
             self._release_operation(final_state=None)
 
+    def _replace_plumbing(self, profile, configuration, *, simulation):
+        with self._state_lock:
+            previous = set(self._plumbing.liquid_sources)
+            self._source_configuration = configuration
+            self._plumbing = profile
+            self._line_state_by_port = {
+                p.number: self._line_state_by_port[p.number]
+                for p in profile.liquid_sources
+                if p in previous and p.number in self._line_state_by_port
+            }
+            for p in profile.liquid_sources:
+                if p not in previous:
+                    self._set_line_state_locked(
+                        p.number,
+                        "air_filled" if simulation else "unknown",
+                        reason="Port configuration changed",
+                    )
+            self._active_plan = self._manual_play_sequence = None
+            self._mixture_id = self._measurement_id = (
+                self._measurement_sequence_number
+            ) = None
+            self._workflow_phase = "inactive"
+            self._line_maintenance_phase = "not_started"
+            self._save_checkpoint_locked(last_operation="connected ports updated")
+
     def mark_source_unknown(self, *, selector_port: int) -> None:
         require_positive_integer(selector_port, name="selector_port")
         configured_ports = {source.number for source in self._plumbing.liquid_sources}

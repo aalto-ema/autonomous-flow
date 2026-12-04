@@ -89,7 +89,7 @@ class SimulationRefinementTests(unittest.TestCase):
             pump.reset_syringe()
             self.assertFalse(pump._stopped.is_set())
 
-    def test_connected_simulation_can_save_ports_hardware_cannot(self):
+    def test_connected_ports_apply_in_place_and_survive_reopen(self):
         with tempfile.TemporaryDirectory() as directory:
             engine = ExperimentEngine(Path(directory), simulate=True)
             try:
@@ -106,12 +106,14 @@ class SimulationRefinementTests(unittest.TestCase):
                     )
                 ]
                 engine.simulation = False
-                with self.assertRaisesRegex(ValueError, "Disconnect both"):
-                    engine.configure_plumbing(payload)
-                engine.simulation = True
                 engine.configure_plumbing(payload)
-                self.assertFalse(engine.runze.connected)
-                self.assertFalse(engine.emstat.connected)
+                self.assertTrue(engine.runze.connected)
+                self.assertTrue(engine.emstat.connected)
+                self.assertEqual(engine.runze._fluidics._plumbing, engine.plumbing)
+                self.assertIn(
+                    "extra",
+                    [p.source_config_key for p in engine.experiment.snapshot.priming],
+                )
             finally:
                 engine.close()
             engine = ExperimentEngine(Path(directory), simulate=True)
@@ -152,6 +154,28 @@ class InterfaceRefinementTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_invalid_port_draft_round_trip(self):
+        from ui.qt.setup_editor import SetupEditor, QFileDialog
+
+        editor = SetupEditor(RUNZE_PLUMBING)
+        editor.save()
+        from config.plumbing_profile import parse_plumbing
+
+        self.assertEqual(parse_plumbing(editor.payload), RUNZE_PLUMBING)
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "ports.json")
+            editor.rows[0][0].setCurrentText("Water")
+            editor.rows[0][1].setText("Draft tube")
+            editor.save()
+            self.assertTrue(editor.error.text())
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(path, "")):
+                editor.export_draft()
+            editor.rows[0][0].setCurrentText("Unused")
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(path, "")):
+                editor.import_draft()
+            self.assertEqual(editor.rows[0][0].currentText(), "Water")
+            self.assertEqual(editor.rows[0][1].text(), "Draft tube")
+
     def wait(self, predicate):
         deadline = time.monotonic() + 10
         while not predicate() and time.monotonic() < deadline:
@@ -185,7 +209,6 @@ class InterfaceRefinementTests(unittest.TestCase):
                     source_line_dead_volume_ml=0.2,
                 )
             ]
-            engine.configure_plumbing(payload)
             substance = engine.repository.find_or_create_substance(
                 key="demo", label="Demo"
             )
@@ -202,6 +225,18 @@ class InterfaceRefinementTests(unittest.TestCase):
                 )
                 window.connect_simulated()
                 self.wait(lambda: not window.pending)
+                from ui.qt.setup_editor import SetupEditor
+
+                def apply(editor):
+                    editor.payload = payload
+                    return editor.DialogCode.Accepted
+
+                with patch.object(SetupEditor, "exec", apply):
+                    window.configure_ports()
+                self.wait(lambda: not window.pending)
+                self.assertIn("extra", window.apparatus.diagram.nodes)
+                self.assertGreaterEqual(window.selector_port.findData(1), 0)
+                self.assertTrue(client.runze.connected)
                 fields = window.source_widgets[1]
                 fields[0].setChecked(True)
                 fields[1].setCurrentIndex(fields[1].findData(stock))

@@ -279,6 +279,20 @@ class ApparatusView(QWidget):
             "Lines show configured plumbing. Moving dots follow a running command; liquid delivery is not sensed."
         )
 
+    def set_plumbing(self, profile):
+        old = self.diagram
+        self.plumbing = profile
+        self.diagram = PlumbingDrawing(
+            profile, layout_path=old.layout_path, editable=old.editable
+        )
+        self.diagram.reduced_motion = old.reduced_motion
+        layout = self.layout()
+        assert layout is not None
+        layout.replaceWidget(old, self.diagram)
+        old.clock.stop()
+        old.hide()
+        old.deleteLater()
+
     def show_snapshot(self, s):
         self.diagram.reload_layout()
         running = [step for step in s.protocol_steps if step.status == "running"]

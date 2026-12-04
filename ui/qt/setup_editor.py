@@ -1,10 +1,14 @@
 """Edit physical selector assignments as a validated workspace profile."""
 
+import json
 from dataclasses import asdict
+from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -23,11 +27,11 @@ class SetupEditor(QDialog):
     def __init__(self, profile, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Connected ports")
-        self.resize(900, 720)
+        self.resize(760, 550)
         self.payload = asdict(profile)
         layout = QVBoxLayout(self)
         note = QLabel(
-            "Add the bottle here, then assign its recorded stock and enable it in Setup. Simulation reconnects automatically after saving. For real instruments, disconnect first and inspect changed tubing before use."
+            "Add the bottle here, then assign its recorded stock and enable it in Setup. Apply changes with the instruments idle. Finish any prepared mixture or outstanding recovery first. Save a draft at any time."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -36,6 +40,56 @@ class SetupEditor(QDialog):
             ["Port", "Connection", "Label", "Tube volume (mL)"]
         )
         self.rows = []
+        self._populate(profile)
+        self.table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+        self.table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Fixed
+        )
+        self.table.setColumnWidth(0, 55)
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.setShowGrid(False)
+        self.table.verticalHeader().hide()
+        add = QPushButton("Add source on next free port")
+
+        def add_source():
+            for row, (role, label, volume, _) in enumerate(self.rows):
+                if role.currentText() == "Unused":
+                    role.setCurrentText("Stock bottle")
+                    label.setText(f"Stock bottle {row + 1}")
+                    self.table.setCurrentCell(row, 2)
+                    label.setFocus()
+                    return
+            self.error.setText(
+                "All 10 ports are assigned. Free a compatible port first."
+            )
+
+        add.clicked.connect(add_source)
+        layout.addWidget(add, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.table)
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        layout.addWidget(self.error)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        for label, action in (
+            ("Save draft…", self.export_draft),
+            ("Load draft…", self.import_draft),
+        ):
+            buttons.addButton(
+                label, QDialogButtonBox.ButtonRole.ActionRole
+            ).clicked.connect(action)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Apply ports")
+        buttons.accepted.connect(self.save)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _populate(self, profile):
+        self.payload = asdict(profile)
+        self.rows.clear()
         existing = {p.number: p for p in profile.selector_ports}
         for row in range(10):
             port = existing.get(row + 1)
@@ -82,43 +136,57 @@ class SetupEditor(QDialog):
             for col, w in enumerate((role, name, volume), 1):
                 self.table.setCellWidget(row, col, w)
             self.rows.append((role, name, volume, port))
-        self.table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
-        )
-        self.table.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.Fixed
-        )
-        self.table.setColumnWidth(0, 55)
-        self.table.verticalHeader().setDefaultSectionSize(46)
-        self.table.setShowGrid(False)
-        self.table.verticalHeader().hide()
-        add = QPushButton("Add source on next free port")
 
-        def add_source():
-            for row, (role, label, volume, _) in enumerate(self.rows):
-                if role.currentText() == "Unused":
-                    role.setCurrentText("Stock bottle")
-                    label.setText(f"Stock bottle {row + 1}")
-                    self.table.setCurrentCell(row, 2)
-                    label.setFocus()
-                    return
-            self.error.setText(
-                "All 10 ports are assigned. Free a compatible port first."
-            )
-
-        add.clicked.connect(add_source)
-        layout.addWidget(add)
-        layout.addWidget(self.table)
-        self.error = QLabel()
-        self.error.setWordWrap(True)
-        layout.addWidget(self.error)
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save
-            | QDialogButtonBox.StandardButton.Cancel
+    def export_draft(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save connected ports draft", "connected-ports.json", "JSON (*.json)"
         )
-        buttons.accepted.connect(self.save)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        if path:
+            try:
+                draft = {
+                    "profile": self.payload,
+                    "rows": [
+                        [r.currentText(), n.text(), v.value()]
+                        for r, n, v, _ in self.rows
+                    ],
+                }
+                Path(path).write_text(json.dumps(draft, indent=2), encoding="utf-8")
+                self.error.setText("Draft saved.")
+            except OSError as error:
+                self.error.setText(str(error))
+
+    def import_draft(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load connected ports draft", "", "JSON (*.json)"
+        )
+        if path:
+            try:
+                data = json.loads(Path(path).read_text(encoding="utf-8"))
+                profile = parse_plumbing(data.get("profile", data))
+                rows = data.get("rows")
+                if rows is not None:
+                    allowed = [
+                        self.rows[0][0].itemText(i)
+                        for i in range(self.rows[0][0].count())
+                    ]
+                    if len(rows) != 10 or any(
+                        role not in allowed
+                        or not isinstance(label, str)
+                        or not isinstance(volume, (int, float))
+                        or not 0 <= volume <= 100
+                        for role, label, volume in rows
+                    ):
+                        raise ValueError("Invalid connected ports draft rows.")
+                self._populate(profile)
+                for (role, label, volume, _), (kind, name, amount) in zip(
+                    self.rows, rows or []
+                ):
+                    role.setCurrentText(kind)
+                    label.setText(name)
+                    volume.setValue(amount)
+                self.error.setText("Draft loaded. Review it and choose Apply ports.")
+            except (OSError, AttributeError, KeyError, TypeError, ValueError) as error:
+                self.error.setText(str(error))
 
     def save(self):
         ports = []
@@ -152,7 +220,37 @@ class SetupEditor(QDialog):
                     "Waste": "waste",
                 }[kind]
                 p["destination_route_dead_volume_ml"] = volume.value()
+            if previous and (
+                p.get("destination_kind")
+                and previous.destination_kind == p["destination_kind"]
+                or kind == "Air"
+                and previous.source_kind == "air"
+            ):
+                p["key"] = previous.key
+            # Preserve the calibrated precision when the displayed value was untouched.
+            if previous:
+                for field in (
+                    "source_line_dead_volume_ml",
+                    "destination_route_dead_volume_ml",
+                ):
+                    original = getattr(previous, field)
+                    if (
+                        field in p
+                        and original is not None
+                        and round(original, volume.decimals()) == volume.value()
+                    ):
+                        p[field] = original
             ports.append(p)
+        order: dict[int, int] = {
+            p["number"]: i for i, p in enumerate(self.payload["selector_ports"])
+        }
+        ports.sort(
+            key=lambda port: (
+                order[port["number"]]
+                if port["number"] in order
+                else 10 + port["number"]
+            )
+        )
         payload = dict(self.payload, selector_ports=ports)
         try:
             parse_plumbing(payload)

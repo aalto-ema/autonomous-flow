@@ -73,6 +73,7 @@ from ui.qt.widgets import (
 
 class MainWindow(QMainWindow):
     # Constructed by the setup/results page builders.
+    port_count_note: QLabel
     port: QComboBox
     source_hint: QLabel
     search: QLineEdit
@@ -616,30 +617,32 @@ class MainWindow(QMainWindow):
     def configure_ports(self):
         from ui.qt.setup_editor import SetupEditor
 
-        dialog = SetupEditor(self.plumbing, self)
+        from config.plumbing_profile import parse_plumbing
+
+        draft = getattr(self, "_port_draft", None)
+        dialog = SetupEditor(parse_plumbing(draft) if draft else self.plumbing, self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
+        self._port_draft = dialog.payload
+
         def saved(_):
-            self.message.setText("Plumbing saved. Reconnecting workspace…")
-            self.timer.stop()
-            old = self.client
-            from engine.process import EngineClient
-
-            def restart():
-                old.close()
-                return EngineClient(old.root, simulate=old.info["simulation"])
-
-            def ready(client):
-                self.replacement = MainWindow(client)
-                self.replacement.show()
-                self.replacement.go(1)
-                if client.info["simulation"]:
-                    self.replacement.connect_simulated()
-                self._closed_ready = True
-                self.close()
-
-            self.run("switch-workspace", restart, ready)
+            self._port_draft = None
+            self.plumbing = load_plumbing(self.client.root)
+            for view in self.findChildren(ApparatusView):
+                view.set_plumbing(self.plumbing)
+            self.selector_port.clear()
+            for port in self.plumbing.selector_ports:
+                self.selector_port.addItem(
+                    f"{port.label} (port {port.number})", port.number
+                )
+            used = len(self.plumbing.selector_ports)
+            self.port_count_note.setText(
+                f"{used} of 10 selector ports assigned · {10 - used} available."
+            )
+            self.invalidate_plan()
+            self.reload_sources()
+            self.message.setText("Ports applied. Review stock assignments in Setup.")
 
         self.call("engine", "configure_plumbing", {"payload": dialog.payload}, saved)
 
