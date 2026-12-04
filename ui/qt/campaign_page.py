@@ -200,18 +200,33 @@ class CampaignPage(QWidget):
         layout.addStretch()
         layout = QVBoxLayout(live)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.live_columns = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        layout.addLayout(self.live_columns)
+        trace = QVBoxLayout()
+        trace.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.live_columns.addLayout(trace, 3)
+        map_controls = QVBoxLayout()
+        map_controls.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.live_columns.addLayout(map_controls, 2)
         self.trace_note = QLabel("Waiting for the first electrochemical measurement.")
         self.trace_note.setWordWrap(True)
-        layout.addWidget(self.trace_note)
+        trace.addWidget(self.trace_note)
         self.trace_canvas = FigureCanvasQTAgg(
-            Figure(figsize=(10, 2.8), tight_layout=True)
+            Figure(figsize=(6, 2.8), tight_layout=True)
         )
         self.trace_canvas.setFixedHeight(205)
         self.trace_axes = self.trace_canvas.figure.add_subplot(111)
         self.trace_axes.set_ylabel("Current (µA)")
-        layout.addWidget(self.trace_canvas)
-        controls = QHBoxLayout()
-        layout.addLayout(controls)
+        self.trace_canvas.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        trace.addWidget(self.trace_canvas)
+        map_controls.addWidget(QLabel("Map controls"))
+        controls = QFormLayout()
+        controls.setFieldGrowthPolicy(
+            QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
+        )
+        map_controls.addLayout(controls)
         self.axis_x = ChoiceBox()
         self.axis_y = ChoiceBox()
         self.reference = ChoiceBox()
@@ -223,9 +238,8 @@ class CampaignPage(QWidget):
             ("Y", self.axis_y),
             ("Hold others at", self.reference),
         ]:
-            controls.addWidget(QLabel(label))
+            controls.addRow(label, box)
             box.setAccessibleName(label)
-            controls.addWidget(box, 1)
             box.currentIndexChanged.connect(lambda _: self.draw())
         pairs = QHBoxLayout()
         pin = QPushButton("Pin this X–Y pair")
@@ -235,12 +249,12 @@ class CampaignPage(QWidget):
         pairs.addWidget(pin)
         pairs.addWidget(clear)
         pairs.addStretch()
-        layout.addLayout(pairs)
+        map_controls.addLayout(pairs)
         self.pair_note = QLabel(
             "Pin a pair, then choose another X and Y to compare maps (up to six pairs)."
         )
         self.pair_note.setWordWrap(True)
-        layout.addWidget(self.pair_note)
+        map_controls.addWidget(self.pair_note)
         self.map_note = QLabel(
             "Maps are model slices, not measured surfaces. Uncertainty is posterior model standard deviation, not an instrument accuracy estimate."
         )
@@ -524,6 +538,13 @@ class CampaignPage(QWidget):
             self.setup_columns.setDirection(
                 QBoxLayout.Direction.LeftToRight
                 if self.width() >= 880
+                else QBoxLayout.Direction.TopToBottom
+            )
+
+        if hasattr(self, "live_columns"):
+            self.live_columns.setDirection(
+                QBoxLayout.Direction.LeftToRight
+                if self.width() >= 820
                 else QBoxLayout.Direction.TopToBottom
             )
 
