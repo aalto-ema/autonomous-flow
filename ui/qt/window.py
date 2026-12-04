@@ -2308,9 +2308,10 @@ class MainWindow(QMainWindow):
             or "none"
         )
         prompt = QMessageBox(self)
+        rpm = self.handling.value()
         prompt.setWindowTitle("Prepare all lines for washing")
         prompt.setText(
-            f"Secure stock tube ends above waste: {ports}. Place the water inlet in clean rinse water."
+            f"Wash and final air purge: {rpm} RPM. Secure stock tube ends above waste: {ports}. Place the water inlet in clean rinse water."
         )
         prompt.setInformativeText(
             "Confirm the mixing vessel and syringe are empty, the common line, vessel line and syringe outlet are air-filled, the outlet can draw air, and the cell permits air. Route all effluents to waste. Select the inspected water line condition to start."
@@ -2328,7 +2329,7 @@ class MainWindow(QMainWindow):
             self.call(
                 "experiment",
                 "wash_all_lines",
-                {"water_primed": prompt.clickedButton() == wet},
+                {"water_primed": prompt.clickedButton() == wet, "rpm": rpm},
                 callback=lambda _: self.confirm_air_purge(),
             )
 

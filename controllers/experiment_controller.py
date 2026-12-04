@@ -22,6 +22,7 @@ from analysis.measurement_objectives import (
 from common.validation import (
     require_finite_number,
     require_integer,
+    require_integer_in_range,
     require_non_negative_finite_number,
     require_positive_finite_number,
     require_positive_integer,
@@ -53,6 +54,7 @@ from palmsens.emstat4s import (
     LinearSweepVoltammetrySettings,
     MeasurementAbortedError,
 )
+from runze.sy01b import SY01B_MIN_DYNAMIC_SPEED_RPM, SY01B_MAX_DYNAMIC_SPEED_RPM
 from storage.experiment_repository import (
     WATER_SOURCE_CONFIG_KEY,
     CurrentSourceConfiguration,
@@ -887,7 +889,7 @@ class ExperimentController:
                 self._workflow_phase = "sources_recovered"
             self._finish_physical_success(last_operation="source recovery completed")
 
-    def wash_all_lines(self, *, water_primed: bool):
+    def wash_all_lines(self, *, water_primed: bool, rpm: int | None = None):
         """Wash every configured liquid path to waste before the final air purge."""
         if not isinstance(water_primed, bool):
             raise ValueError(
@@ -913,7 +915,14 @@ class ExperimentController:
                 "Check selector alignment and empty the syringe to waste before washing."
             )
         plan = self.maintenance_plan
-        rpm = plan.handling_rpm if plan else 10
+        if rpm is None:
+            rpm = plan.handling_rpm if plan else 10
+        require_integer_in_range(
+            rpm,
+            name="wash speed (RPM)",
+            minimum=SY01B_MIN_DYNAMIC_SPEED_RPM,
+            maximum=SY01B_MAX_DYNAMIC_SPEED_RPM,
+        )
         cleanup = (
             plan.cleanup_settings
             if plan
@@ -3395,6 +3404,9 @@ class ExperimentController:
                 active_plan=(self._active_plan_payload_locked()),
                 mixture_id=self._mixture_id,
                 prepared_volume_state=self._prepared_mixture_volume_state,
+                maintenance_rpm=self._pending_line_maintenance.handling_rpm
+                if self._pending_line_maintenance
+                else None,
                 maintenance_source_ports=(
                     ()
                     if self._pending_line_maintenance is None
@@ -3511,7 +3523,9 @@ class ExperimentController:
                     raise ValueError("Saved recovery checkpoint has no plan")
                 self._pending_line_maintenance = _PendingLineMaintenance(
                     source_ports=persisted.maintenance_source_ports,
-                    handling_rpm=plan.handling_rpm if plan else 10,
+                    handling_rpm=persisted.maintenance_rpm
+                    if persisted.maintenance_rpm is not None
+                    else (plan.handling_rpm if plan else 10),
                     additional_rinse_volume_ml=(
                         plan.cleanup_settings.source_line_additional_rinse_volume_ml
                         if plan

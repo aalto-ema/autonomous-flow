@@ -51,7 +51,7 @@ MEASUREMENT_TYPES = {
 }
 TERMINAL_STATUSES = {"completed", "failed", "aborted"}
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 FRACTION_SUM_TOLERANCE = 1e-9
 CONCENTRATION_MATCH_EPSILON_MOL_L = 1e-12
 WATER_SUBSTANCE_KEY = "water"
@@ -283,6 +283,7 @@ class PersistedExperimentWorkspaceState:
     last_operation: str | None
     updated_at: str
     source_lines: tuple[PersistedSourceLineState, ...]
+    maintenance_rpm: int | None = None
 
 
 class ExperimentRepository:
@@ -1589,7 +1590,7 @@ class ExperimentRepository:
                 """
                 SELECT workflow_phase, operation_in_progress, active_plan_json,
                        mixture_id, prepared_volume_state,
-                       maintenance_source_ports_json, last_operation, updated_at
+                       maintenance_source_ports_json, maintenance_rpm, last_operation, updated_at
                 FROM experiment_workspace_state
                 WHERE singleton_id = 1
                 """
@@ -1613,6 +1614,7 @@ class ExperimentRepository:
             ),
             mixture_id=cast(int | None, row["mixture_id"]),
             prepared_volume_state=_prepared_volume_state(row["prepared_volume_state"]),
+            maintenance_rpm=row["maintenance_rpm"],
             maintenance_source_ports=_json_integer_tuple(
                 row["maintenance_source_ports_json"], name="maintenance source ports"
             ),
@@ -1682,7 +1684,7 @@ class ExperimentRepository:
                 UPDATE experiment_workspace_state
                 SET workflow_phase = ?, operation_in_progress = ?,
                     active_plan_json = ?, mixture_id = ?,
-                    prepared_volume_state = ?, maintenance_source_ports_json = ?,
+                    prepared_volume_state = ?, maintenance_source_ports_json = ?, maintenance_rpm = ?,
                     last_operation = ?, updated_at = ?
                 WHERE singleton_id = 1
                 """,
@@ -1697,6 +1699,7 @@ class ExperimentRepository:
                     state.mixture_id,
                     prepared_volume_state,
                     json.dumps(maintenance_ports, separators=(",", ":")),
+                    state.maintenance_rpm,
                     state.last_operation,
                     updated_at,
                 ),
@@ -2846,6 +2849,7 @@ CREATE TABLE source_line_physical_states (
 """
 
 _MIGRATIONS = {
+    3: "ALTER TABLE experiment_workspace_state ADD COLUMN maintenance_rpm INTEGER;",
     1: _SCHEMA,
     2: """
         CREATE TABLE recipe_stock_allowance (

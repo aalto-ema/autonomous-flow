@@ -151,7 +151,12 @@ class SimulationRefinementTests(unittest.TestCase):
             try:
                 engine.runze.connect()
                 engine.invoke(
-                    "experiment", "wash_all_lines", kwargs={"water_primed": False}
+                    "experiment",
+                    "wash_all_lines",
+                    kwargs={"water_primed": False, "rpm": 300},
+                )
+                self.assertEqual(
+                    {stroke[3] for stroke in engine.runze._syringe.trace}, {300}
                 )
                 s = engine.experiment.snapshot
                 self.assertEqual(s.workflow_phase, "sources_rinsed")
@@ -169,6 +174,9 @@ class SimulationRefinementTests(unittest.TestCase):
             try:
                 engine.runze.connect()
                 engine.invoke("experiment", "air_empty_maintained_source_lines")
+                self.assertEqual(
+                    {stroke[3] for stroke in engine.runze._syringe.trace}, {300}
+                )
                 self.assertTrue(
                     all(
                         p.status == "air_filled"
