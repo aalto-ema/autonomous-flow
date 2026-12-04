@@ -25,7 +25,6 @@ from controllers.experiment_controller import (
 )
 from controllers.runze_controller import RunzeController
 from fluidics.runze_fluidics import MixtureTransferDiagnostic
-from gui.experiment_protocol_panel import ExperimentProtocolPanelState
 from palmsens.emstat4s import (
     ChronoamperometrySettings,
     CyclicVoltammetrySettings,
@@ -802,6 +801,12 @@ class ExperimentPlanCodecTests(unittest.TestCase):
             )
 
     def test_protocol_editor_uses_conservative_rpm_defaults(self) -> None:
+        try:
+            from gui.experiment_protocol_panel import ExperimentProtocolPanelState
+        except ModuleNotFoundError as error:
+            if error.name != "nicegui":
+                raise
+            self.skipTest("Legacy browser test requires the optional [web] extra")
         state = ExperimentProtocolPanelState()
 
         self.assertEqual(state.handling_rpm, 75)

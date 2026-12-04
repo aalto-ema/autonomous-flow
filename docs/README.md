@@ -26,3 +26,4 @@ Reference copies of vendor documentation used by this project:
 - [Operator workflow review and proposed bench features](ui-redesign/operator-review/README.md)
 
 - [Code review assessment and reliability follow-up (4 December 2026)](code-review-2026-12-04.md)
+- [Grok review assessment and worker-failure fixes (4 December 2026)](grok-review-2026-12-04.md)

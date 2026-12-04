@@ -2,8 +2,15 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from gui.emstat_plot_panel import EmStatPlotPanelState
-from gui.experiment_measurement_panel import ExperimentMeasurementPanel
+try:
+    from gui.emstat_plot_panel import EmStatPlotPanelState
+    from gui.experiment_measurement_panel import ExperimentMeasurementPanel
+except ModuleNotFoundError as error:
+    if error.name != "nicegui":
+        raise
+    raise unittest.SkipTest(
+        "Legacy browser tests require the optional [web] extra"
+    ) from error
 
 
 class ExperimentMeasurementPanelTests(unittest.TestCase):
