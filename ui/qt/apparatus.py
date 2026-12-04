@@ -22,8 +22,7 @@ class PlumbingDrawing(QWidget):
         self.reduced_motion = False
         self.dragging = None
         self.layout_stamp = None
-        self.setMinimumHeight(150)
-        self.setMaximumHeight(210)
+        self.setMinimumWidth(740)
         self.setAccessibleName("Runze plumbing and EmStat electrodes")
         self.plumbing = plumbing
         self.connection_path = (

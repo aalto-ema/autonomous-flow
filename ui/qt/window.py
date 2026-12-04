@@ -108,8 +108,9 @@ class MainWindow(QMainWindow):
         self.client = client
         self._closed_ready = False
         self.setWindowTitle("Autonomous Flow — laboratory workspace")
-        self.resize(1380, 920)
-        self.setMinimumSize(1000, 700)
+        available = self.screen().availableGeometry()
+        self.resize(min(1380, available.width()), min(920, available.height() - 48))
+        self.setMinimumSize(740, 420)
         self.setStyleSheet(STYLE)
         self.settings = QSettings("AutonomousFlow", "Desktop")
         self.tasks = Tasks(self)
@@ -240,9 +241,7 @@ class MainWindow(QMainWindow):
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QScrollArea.Shape.NoFrame)
             scroll.setWidget(content)
-            self.pages.addWidget(
-                content if len(self.layouts) - 1 in (1, 3, 4) else scroll
-            )
+            self.pages.addWidget(scroll)
         self.navigation.currentRowChanged.connect(
             lambda row: self.pages.setCurrentIndex(
                 self.navigation.item(row).data(Qt.ItemDataRole.UserRole)
@@ -1688,7 +1687,7 @@ class MainWindow(QMainWindow):
         toolbar = NavigationToolbar2QT(self.canvas, self)
         toolbar.setIconSize(QSize(18, 18))
         chart_layout.addWidget(toolbar)
-        self.canvas.setMinimumHeight(160)
+        self.canvas.setMinimumHeight(260)
         self.canvas.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored
         )
@@ -2754,9 +2753,6 @@ class MainWindow(QMainWindow):
                 if self.width() < 1200
                 else QBoxLayout.Direction.LeftToRight
             )
-        if hasattr(self, "apparatus"):
-            # Keep current action and telemetry while freeing the small-screen plot.
-            self.apparatus.diagram.setVisible(self.height() >= 820)
 
     def closeEvent(self, event):
         if getattr(self, "_closed_ready", False):

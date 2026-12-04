@@ -7,7 +7,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QScrollArea,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -15,12 +14,12 @@ from PySide6.QtWidgets import (
 from storage.experiment_repository import SourceConfigurationEntry
 from ui.qt.apparatus import ApparatusView
 from ui.qt.widgets import ChoiceBox as QComboBox
-from ui.qt.widgets import FractionInput, number
+from ui.qt.widgets import CurrentPageTabs, FractionInput, number
 
 
 def build_setup(w):
     layout = w.layouts[1]
-    tabs = QTabWidget()
+    tabs = CurrentPageTabs()
     layout.addWidget(tabs, 1)
     sources = QWidget()
     source_layout = QVBoxLayout(sources)
@@ -37,6 +36,7 @@ def build_setup(w):
     actions.addStretch()
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
+    scroll.setMinimumHeight(280)
     w.sources = QWidget()
     w.sources.setObjectName("pageSurface")
     w.source_rows = QVBoxLayout(w.sources)
