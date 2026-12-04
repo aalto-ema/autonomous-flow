@@ -248,6 +248,12 @@ class ExperimentEngine:
                 "Finish the current experiment, or open Maintenance → "
                 "Record completed recovery inspection before loading an example."
             )
+        campaign = self.campaign_status()
+        if campaign and campaign["status"] not in {"completed", "failed", "stopped"}:
+            raise ValueError(
+                "Resume and finish the existing campaign before loading an example."
+            )
+        self.experiment._reset_idle_simulation_workflow()
         if not self.runze.connected:
             self.runze.connect(port="simulation")
         if not self.emstat.connected:

@@ -208,7 +208,7 @@ class CampaignEngineTests(unittest.TestCase):
             )
         self.engine.experiment.acknowledge_experiment_recovery()
         self.engine.prepare_simulation_example()
-        self.assertEqual(self.engine.experiment.snapshot.workflow_phase, "complete")
+        self.assertEqual(self.engine.experiment.snapshot.workflow_phase, "inactive")
         spec = campaign_spec()
         spec.update(initial_runs=3, total_runs=10, seed=0)
         spec["variables"][0].update(low=-0.3, high=0.6)
@@ -222,6 +222,24 @@ class CampaignEngineTests(unittest.TestCase):
             [r["phase"] for r in state["records"]], ["initial"] * 3 + ["adaptive"] * 7
         )
         self.assertEqual(len(self.engine.experiment.list_saved_experiment_runs()), 10)
+
+    def test_reload_example_after_completed_campaign_and_restart(self):
+        state = self.engine.invoke(
+            "engine", "run_campaign", kwargs={"spec": campaign_spec()}
+        )
+        self.assertEqual(self.engine.experiment.snapshot.workflow_phase, "ready")
+        self.assertTrue(self.engine.prepare_simulation_example())
+        self.assertEqual(self.engine.experiment.snapshot.workflow_phase, "inactive")
+        self.assertEqual(len(self.engine.experiment.list_saved_experiment_runs()), 4)
+        self.engine.close()
+        self.engine = ExperimentEngine(Path(self.directory.name), simulate=True)
+        self.engine.prepare_simulation_example()
+        next_state = self.engine.invoke(
+            "engine", "run_campaign", kwargs={"spec": campaign_spec()}
+        )
+        self.assertEqual(next_state["status"], "completed")
+        self.assertNotEqual(state["id"], next_state["id"])
+        self.assertEqual(len(self.engine.experiment.list_saved_experiment_runs()), 8)
 
     def test_pause_resume_does_not_repeat_acquisition(self):
         original = self.engine.run_queue
@@ -238,6 +256,10 @@ class CampaignEngineTests(unittest.TestCase):
             )
         self.assertEqual(state["status"], "paused")
         self.assertEqual(len(state["records"]), 1)
+        revision = self.engine.experiment.source_configuration.revision
+        with self.assertRaisesRegex(ValueError, "Resume and finish"):
+            self.engine.prepare_simulation_example()
+        self.assertEqual(self.engine.experiment.source_configuration.revision, revision)
         state = self.engine.invoke("engine", "run_campaign", kwargs={"resume": True})
         self.assertEqual(state["status"], "completed")
         self.assertEqual(len(self.engine.experiment.list_saved_experiment_runs()), 4)
@@ -258,6 +280,9 @@ class CampaignEngineTests(unittest.TestCase):
             )
         self.assertEqual(state["status"], "paused")
         self.assertEqual(len(state["records"]), 0)
+        with self.assertRaisesRegex(ValueError, "Finish the current experiment"):
+            self.engine.prepare_simulation_example()
+        self.assertIsNotNone(self.engine.experiment.prepared_mixture)
         # A live paused prepared mixture cannot be trusted after process loss:
         # the controller's existing recovery requirement must remain in force.
         self.engine.close()

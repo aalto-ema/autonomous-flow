@@ -54,6 +54,8 @@ class HardwareCampaignContractTests(unittest.TestCase):
             engine = ExperimentEngine(Path(directory), simulate=False)
             try:
                 self.assertFalse(engine.snapshot().simulation)
+                with self.assertRaisesRegex(ValueError, "Simulation mode"):
+                    engine.prepare_simulation_example()
                 with self.assertRaisesRegex(ValueError, "Connect both"):
                     engine.invoke(
                         "engine", "run_campaign", kwargs={"spec": campaign_spec()}

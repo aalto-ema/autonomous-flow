@@ -928,6 +928,44 @@ class ExperimentController:
                 self._workflow_phase = "complete"
             self._finish_physical_success(last_operation="line maintenance completed")
 
+    def _reset_idle_simulation_workflow(self) -> None:
+        """Release an idle simulated workflow before installing example bottles.
+
+        Private to the engine: never relax physical line-editing rules for real
+        devices, or discard a prepared mixture / paused queue.
+        """
+        from adapters.simulated import SimulatedRunzeController
+
+        if not isinstance(self.runze_controller, SimulatedRunzeController):
+            raise RuntimeError("Example reset requires simulated fluidics")
+        with self._state_lock:
+            if (
+                self._state in _BUSY_STATES
+                or self.runze_controller.busy
+                or self.emstat_controller.busy
+                or self._prepared_mixture is not None
+                or self._workflow_phase not in {"inactive", "ready", "complete"}
+                or (
+                    self._manual_play_sequence is not None
+                    and self._manual_play_sequence.state != "inactive"
+                )
+            ):
+                raise RuntimeError(
+                    "Finish or recover the current experiment before resetting the simulation example"
+                )
+            self._active_plan = None
+            self._manual_play_sequence = None
+            self._pending_line_maintenance = None
+            self._line_maintenance_phase = "not_started"
+            self._prepared_mixture_volume_state = None
+            self._mixture_id = None
+            self._measurement_id = None
+            self._measurement_sequence_number = None
+            self._workflow_phase = "inactive"
+            self._save_checkpoint_locked(
+                last_operation="idle simulation workflow reset for example"
+            )
+
     def acknowledge_experiment_recovery(self) -> None:
         """Clear the blocked experiment checkpoint after explicit recovery."""
         with self._state_lock:
