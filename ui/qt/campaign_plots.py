@@ -1,0 +1,151 @@
+"""Pure background map calculation; Matplotlib rendering stays on the Qt thread."""
+
+from typing import Any
+
+import numpy as np
+
+from analysis.campaigns import normalize, posterior
+from engine.campaign import settings_for
+
+
+def calculate_maps(state, pairs, reference):
+    variables = state["spec"]["variables"]
+    records = state["records"]
+    y = np.array([r["target"] for r in records])
+    x = np.array([r["values"] for r in records])
+    result: dict[str, Any] = dict(state=state, x=x, y=y, maps=[])
+    if not records:
+        return result
+    ref = (
+        x[np.argmax(y)].copy()
+        if reference == 0
+        else x[-1].copy()
+        if reference == 1
+        else np.array([(v["low"] + v["high"]) / 2 for v in variables])
+    )
+    grids = []
+    for a, b in pairs:
+        av, bv = variables[a], variables[b]
+        xx = np.linspace(av["low"], av["high"], 30)
+        yy = np.linspace(bv["low"], bv["high"], 30)
+        gx, gy = np.meshgrid(xx, yy)
+        points = np.tile(ref, (30 if a == b else 900, 1))
+        points[:, a] = xx if a == b else gx.ravel()
+        if a != b:
+            points[:, b] = gy.ravel()
+        mask = np.ones(len(points), dtype=bool)
+        for i, point in enumerate(points):
+            try:
+                _, fractions = settings_for(state["spec"], point)
+                mask[i] = (
+                    sum(fractions.values()) + state["spec"].get("fixed_fraction", 0)
+                    <= 1 + 1e-10
+                )
+            except ValueError:
+                mask[i] = False
+        fixed = ", ".join(
+            f"{v['label']}={ref[i] * v.get('display_scale', 1):.4g}"
+            for i, v in enumerate(variables)
+            if i not in {a, b}
+        )
+        result["maps"].append(
+            dict(a=a, b=b, xx=xx, gx=gx, gy=gy, mask=mask, fixed=fixed)
+        )
+        grids.append(points)
+    # All pairs share one GP factorization instead of fitting the same data per map.
+    means, std = posterior(
+        normalize(x, variables), y, normalize(np.concatenate(grids), variables)
+    )
+    offset = 0
+    for item in result["maps"]:
+        count = len(item["mask"])
+        item["mean"] = np.where(item["mask"], means[offset : offset + count], np.nan)
+        item["std"] = np.where(item["mask"], std[offset : offset + count], np.nan)
+        offset += count
+    return result
+
+
+def render_maps(canvas, result):
+    figure = canvas.figure
+    figure.clear()
+    maps, x, y = result["maps"], result["x"], result["y"]
+    count = max(1, len(maps))
+    canvas.setFixedHeight(320 * count)
+    axes = figure.subplots(count, 3, squeeze=False)
+    history = axes[0, 0]
+    history.set_title("Observed target / best so far")
+    history.set_xlabel("Experiment")
+    history.set_ylabel("Target (µA)")
+    if not len(y):
+        axes[0, 1].text(0.5, 0.5, "Waiting for measurements", ha="center")
+        axes[0, 1].set_axis_off()
+        axes[0, 2].set_axis_off()
+        canvas.draw_idle()
+        return
+    n = np.arange(1, len(y) + 1)
+    history.plot(n, y, "o-", label="Observed")
+    history.plot(n, np.maximum.accumulate(y), label="Best")
+    history.axvline(
+        result["state"]["spec"]["initial_runs"] + 0.5, color="#aaa", linestyle=":"
+    )
+    history.legend(fontsize=8)
+    variables = result["state"]["spec"]["variables"]
+    for row, item in enumerate(maps):
+        a, b = item["a"], item["b"]
+        av, bv = variables[a], variables[b]
+        if row:
+            axes[row, 0].set_axis_off()
+            axes[row, 0].text(
+                0,
+                0.9,
+                f"Pair {row + 1}\nOther variables held at:\n"
+                + (item["fixed"] or "none"),
+                wrap=True,
+                va="top",
+                fontsize=9,
+            )
+        else:
+            history.set_title("Observed target / best so far", fontsize=10)
+        for ax, z, title in [
+            (axes[row, 1], item["mean"], "Predicted target (µA)"),
+            (axes[row, 2], item["std"], "Model uncertainty (µA)"),
+        ]:
+            ax.set_title(title, fontsize=10)
+            ax.set_xlabel(av["label"], fontsize=9)
+            if a == b:
+                xx = item["xx"] * av.get("display_scale", 1)
+                ax.plot(xx, z)
+                if ax is axes[row, 1]:
+                    ax.fill_between(
+                        xx,
+                        item["mean"] - 2 * item["std"],
+                        item["mean"] + 2 * item["std"],
+                        alpha=0.2,
+                    )
+            else:
+                image = ax.pcolormesh(
+                    item["gx"] * av.get("display_scale", 1),
+                    item["gy"] * bv.get("display_scale", 1),
+                    z.reshape(30, 30),
+                    shading="auto",
+                    cmap="viridis",
+                )
+                figure.colorbar(image, ax=ax, shrink=0.7)
+                ax.scatter(
+                    x[:, a] * av.get("display_scale", 1),
+                    x[:, b] * bv.get("display_scale", 1),
+                    s=16,
+                    facecolors="none",
+                    edgecolors="white",
+                )
+                ax.set_ylabel(bv["label"], fontsize=9)
+        if row == 0 and item["fixed"]:
+            axes[row, 1].text(
+                0,
+                -0.38,
+                "Held: " + item["fixed"],
+                transform=axes[row, 1].transAxes,
+                fontsize=8,
+                wrap=True,
+            )
+    canvas.draw_idle()

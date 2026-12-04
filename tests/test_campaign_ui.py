@@ -1,5 +1,7 @@
+import copy
 import os
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -9,6 +11,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QInputDialog
 
 from engine.process import EngineClient
+from ui.qt.campaign_plots import calculate_maps
 from ui.qt.conditions import edit_conditions, row_payload, row_settings
 from ui.qt.templates import read_templates, save_template
 from ui.qt.widgets import MethodEditor
@@ -68,6 +71,7 @@ class CampaignUITests(unittest.TestCase):
                 self.wait(lambda: bool(w.plans))
                 self.assertEqual(w.plans[0].measurement_settings, first)
                 self.assertEqual(w.plans[2].measurement_settings.potential_v, 0.8)
+                w.experiment_tabs.setCurrentIndex(3)
                 page = w.campaign_page
                 page.load_setup()
                 page.initial.setValue(1)
@@ -82,7 +86,59 @@ class CampaignUITests(unittest.TestCase):
                 )
                 self.assertEqual(page.state["status"], "completed", w.message.text())
                 self.assertEqual(len(page.state["records"]), 2)
-                self.assertEqual(len(page.canvas.figure.axes), 3)
+                self.wait(lambda: len(page.canvas.figure.axes) == 3)
+                self.wait(lambda: bool(page.trace_axes.lines))
+                self.assertEqual(page.trace_axes.get_xlabel(), "Time (s)")
+                # Compare two distinct pairs in a three-variable conditional model.
+                state = copy.deepcopy(page.state)
+                state["id"] = "three-variable-view"
+                state["spec"]["variables"] += [
+                    dict(key="run_time_s", label="Duration (s)", low=3, high=8),
+                    dict(key="conditioning_time_s", label="Pulse (s)", low=0, high=2),
+                ]
+                for record in state["records"]:
+                    record["values"] += [5, 1]
+                page.timer.stop()
+                page.show_state(state)
+                page.axis_x.setCurrentIndex(0)
+                page.axis_y.setCurrentIndex(1)
+                page.pin_pair()
+                page.axis_x.setCurrentIndex(1)
+                page.axis_y.setCurrentIndex(2)
+                started, release = threading.Event(), threading.Event()
+
+                def slow_maps(*args):
+                    started.set()
+                    release.wait(5)
+                    return calculate_maps(*args)
+
+                try:
+                    with patch(
+                        "ui.qt.campaign_page.calculate_maps", side_effect=slow_maps
+                    ):
+                        page.draw()
+                        self.wait(started.is_set)
+                        heartbeat = []
+                        QTimer.singleShot(0, lambda: heartbeat.append(True))
+                        self.wait(lambda: bool(heartbeat))
+                        self.assertTrue(page.map_busy)
+                        release.set()
+                        self.wait(
+                            lambda: (
+                                not page.map_busy and len(page.canvas.figure.axes) == 10
+                            )
+                        )
+                finally:
+                    release.set()
+                self.assertEqual(len(page.pinned_pairs), 1)
+                self.assertIn("Duration", page.pair_note.text())
+                # An unchanged request reuses the rendered result.
+                previous = page.last_rendered
+                with patch.object(page.map_tasks, "run") as task:
+                    page.calculate()
+                    task.assert_not_called()
+                self.assertEqual(page.last_rendered, previous)
+
             finally:
                 w.timer.stop()
                 w.campaign_page.timer.stop()

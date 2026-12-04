@@ -1762,7 +1762,15 @@ class MainWindow(QMainWindow):
             x.extend(s.x_values)
             y.extend(s.currents_ua)
             self.plot_indices[s.series_id] = s.next_index
-        if reset or any(len(s.x_values) for s in data.series):
+        render_stamp = (
+            self.plot_id,
+            self.plot_revision,
+            tuple(self.plot_indices.items()),
+        )
+        if self.pages.currentIndex() == 3 and render_stamp != getattr(
+            self, "_run_rendered_stamp", None
+        ):
+            self._run_rendered_stamp = render_stamp
             self.draw_series(
                 list(self.plot_series.values()),
                 self.snapshot.measurement.measurement_type
@@ -1770,6 +1778,7 @@ class MainWindow(QMainWindow):
                 else "chronoamperometry",
                 update=not reset,
             )
+        self.campaign_page.show_trace()
 
     def _results(self):
         from ui.qt.results_page import build_results
@@ -2525,8 +2534,9 @@ class MainWindow(QMainWindow):
     def show_snapshot(self, s):
         self.reconnect_button.hide()
         self.snapshot = s
-        self.apparatus.show_snapshot(s)
-        self.protocol_live.show_steps(s.protocol_steps)
+        if self.pages.currentIndex() == 3:
+            self.apparatus.show_snapshot(s)
+            self.protocol_live.show_steps(s.protocol_steps)
         e = s.experiment
         self.status.setText(
             s.operation or e.workflow_phase.replace("_", " ").capitalize()
@@ -2573,7 +2583,9 @@ class MainWindow(QMainWindow):
             f"{s.measurement.state.capitalize()} • {s.measurement.point_count} points • {e.operation or s.operation or 'idle'}"
         )
         self.update_buttons()
-        if s.measurement.measurement_id and self.pages.currentIndex() == 3:
+        if s.measurement.measurement_id and (
+            self.pages.currentIndex() == 3 or self.campaign_page.live_visible()
+        ):
             kwargs = dict(
                 measurement_id=self.plot_id,
                 data_revision=self.plot_revision,

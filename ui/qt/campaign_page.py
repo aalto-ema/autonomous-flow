@@ -4,7 +4,6 @@ import json
 from dataclasses import asdict
 from typing import Any, cast
 
-import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt, QTimer
@@ -22,9 +21,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from analysis.campaigns import normalize, posterior
+from ui.qt.campaign_plots import calculate_maps, render_maps
 from ui.qt.conditions import summary
-from ui.qt.widgets import ChoiceBox, CurrentPageTabs, integer, number
+from ui.qt.plot_data import display_points
+from ui.qt.widgets import ChoiceBox, CurrentPageTabs, Tasks, integer, number
 
 
 class CampaignPage(QWidget):
@@ -35,6 +35,17 @@ class CampaignPage(QWidget):
         self.state = None
         self.stamp = None
         self.axis_campaign = None
+        self.pinned_pairs = []
+        self.map_busy = False
+        self.map_generation = 0
+        self.map_tasks = Tasks(self)
+        self.map_tasks.finished.connect(self.maps_ready)
+        self.map_timer = QTimer(self)
+        self.map_timer.setSingleShot(True)
+        self.map_timer.setInterval(200)
+        self.map_timer.timeout.connect(self.calculate)
+        self.trace_stamp = None
+        self.last_rendered = None
         outer = QVBoxLayout(self)
         self.status = QLabel("No campaign started.")
         self.status.setWordWrap(True)
@@ -131,6 +142,16 @@ class CampaignPage(QWidget):
         layout.addStretch()
         layout = QVBoxLayout(live)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.trace_note = QLabel("Waiting for the first electrochemical measurement.")
+        self.trace_note.setWordWrap(True)
+        layout.addWidget(self.trace_note)
+        self.trace_canvas = FigureCanvasQTAgg(
+            Figure(figsize=(10, 2.8), tight_layout=True)
+        )
+        self.trace_canvas.setFixedHeight(260)
+        self.trace_axes = self.trace_canvas.figure.add_subplot(111)
+        self.trace_axes.set_ylabel("Current (µA)")
+        layout.addWidget(self.trace_canvas)
         controls = QFormLayout()
         layout.addLayout(controls)
         self.axis_x = ChoiceBox()
@@ -146,6 +167,20 @@ class CampaignPage(QWidget):
         ]:
             controls.addRow(label, box)
             box.currentIndexChanged.connect(lambda _: self.draw())
+        pairs = QHBoxLayout()
+        pin = QPushButton("Pin this X–Y pair")
+        pin.clicked.connect(self.pin_pair)
+        clear = QPushButton("Clear pinned pairs")
+        clear.clicked.connect(self.clear_pairs)
+        pairs.addWidget(pin)
+        pairs.addWidget(clear)
+        pairs.addStretch()
+        layout.addLayout(pairs)
+        self.pair_note = QLabel(
+            "Pin a pair, then choose another X and Y to compare maps (up to six pairs)."
+        )
+        self.pair_note.setWordWrap(True)
+        layout.addWidget(self.pair_note)
         self.map_note = QLabel(
             "Maps are model slices, not measured surfaces. Uncertainty is posterior model standard deviation, not an instrument accuracy estimate."
         )
@@ -158,6 +193,7 @@ class CampaignPage(QWidget):
         self.map_note.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
         )
+        self.sections.currentChanged.connect(lambda _: self.draw())
         self.timer = QTimer(self)
         self.timer.setInterval(1500)
         self.timer.timeout.connect(self.poll)
@@ -351,6 +387,7 @@ class CampaignPage(QWidget):
             self.stamp = stamp
             if self.axis_campaign != state["id"]:
                 self.axis_campaign = state["id"]
+                self.pinned_pairs.clear()
                 for box in (self.axis_x, self.axis_y):
                     box.blockSignals(True)
                     box.clear()
@@ -360,105 +397,123 @@ class CampaignPage(QWidget):
                 self.axis_y.setCurrentIndex(min(1, self.axis_y.count() - 1))
             self.draw()
 
+    def live_visible(self):
+        return self.isVisible() and self.sections.currentIndex() == 1
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.draw()
+
+    def pin_pair(self):
+        pair = (max(0, self.axis_x.currentIndex()), max(0, self.axis_y.currentIndex()))
+        if pair not in self.pinned_pairs and len(self.pinned_pairs) < 5:
+            self.pinned_pairs.append(pair)
+        self.draw()
+
+    def clear_pairs(self):
+        self.pinned_pairs.clear()
+        self.draw()
+
     def draw(self):
-        if not self.state:
+        self.map_generation += 1
+        self.map_timer.start()
+        self.show_trace()
+
+    def calculate(self):
+        if not self.state or not self.live_visible() or self.map_busy:
+            return
+        pairs = list(
+            dict.fromkeys(
+                self.pinned_pairs
+                + [
+                    (
+                        max(0, self.axis_x.currentIndex()),
+                        max(0, self.axis_y.currentIndex()),
+                    )
+                ]
+            )
+        )
+        key = (self.stamp, tuple(pairs), self.reference.currentIndex())
+        if key == self.last_rendered:
             return
         state = self.state
-        variables = state["spec"]["variables"]
-        records = state["records"]
-        figure = self.canvas.figure
-        figure.clear()
-        history, mean_ax, unc_ax = figure.subplots(1, 3)
-        history.set_title("Observed target / best so far")
-        history.set_xlabel("Experiment")
-        history.set_ylabel("Target (µA)")
-        if not records:
-            self.canvas.draw_idle()
+        reference = self.reference.currentIndex()
+        generation = self.map_generation
+        self.map_busy = True
+        self.map_note.setText("Updating response and uncertainty maps…")
+        self.map_tasks.run(
+            "maps", lambda: (generation, key, calculate_maps(state, pairs, reference))
+        )
+
+    def maps_ready(self, key, value, error):
+        self.map_busy = False
+        if error:
+            self.map_note.setText("Could not update maps: " + error)
             return
-        y = np.array([r["target"] for r in records])
-        x = np.array([r["values"] for r in records])
-        n = np.arange(1, len(y) + 1)
-        history.plot(n, y, "o-", label="Observed")
-        history.plot(n, np.maximum.accumulate(y), label="Best")
-        history.axvline(
-            state["spec"]["initial_runs"] + 0.5, color="#aaa", linestyle=":"
-        )
-        history.legend(fontsize=8)
-        a = max(0, self.axis_x.currentIndex())
-        b = max(0, self.axis_y.currentIndex())
-        ref = (
-            x[np.argmax(y)].copy()
-            if self.reference.currentIndex() == 0
-            else x[-1].copy()
-            if self.reference.currentIndex() == 1
-            else np.array([(v["low"] + v["high"]) / 2 for v in variables])
-        )
-        fixed = ", ".join(
-            f"{v['label']}={ref[i] * v.get('display_scale', 1):.4g}"
-            for i, v in enumerate(variables)
-            if i not in {a, b}
+        if self.state is None:
+            return
+        generation, request, result = value
+        if generation != self.map_generation or not self.live_visible():
+            self.map_timer.start()
+            return
+        render_maps(self.canvas, result)
+        self.last_rendered = request
+        self.pair_note.setText(
+            "Pinned pairs: "
+            + (
+                "; ".join(
+                    f"{result['state']['spec']['variables'][a]['label']} × {result['state']['spec']['variables'][b]['label']}"
+                    for a, b in self.pinned_pairs
+                )
+                or "none"
+            )
+            + ". Choose X/Y to view another pair; clear pins to start over."
         )
         self.map_note.setText(
-            "Conditional model slices. Other variables: "
-            + (fixed or "none")
-            + ". Dots are projected observations, which may have different held-variable values. Uncertainty is model standard deviation, not measurement error."
+            "Conditional model slices. Held values are shown beside each pair. Dots project observations with potentially different held values. Uncertainty is model standard deviation, not measurement error."
         )
-        av = variables[a]
-        bv = variables[b]
-        xx = np.linspace(av["low"], av["high"], 35)
-        points = np.tile(ref, (35 if a == b else 35 * 35, 1))
-        gx, gy = np.meshgrid(xx, xx)
-        if a == b:
-            points[:, a] = xx
-        else:
-            yy = np.linspace(bv["low"], bv["high"], 35)
-            gx, gy = np.meshgrid(xx, yy)
-            points[:, a] = gx.ravel()
-            points[:, b] = gy.ravel()
-        means, std = posterior(normalize(x, variables), y, normalize(points, variables))
-        # Do not draw impossible composition or invalid potential-window slices.
-        from engine.campaign import settings_for
 
-        for i, point in enumerate(points):
-            try:
-                _, fractions = settings_for(state["spec"], point)
-                if (
-                    sum(fractions.values()) + state["spec"].get("fixed_fraction", 0)
-                    > 1 + 1e-10
-                ):
-                    means[i] = std[i] = np.nan
-            except ValueError:
-                means[i] = std[i] = np.nan
-        for ax, z, title in [
-            (mean_ax, means, "Predicted target (µA)"),
-            (unc_ax, std, "Model uncertainty (µA)"),
-        ]:
-            ax.set_title(title)
-            ax.set_xlabel(av["label"])
-            if a == b:
-                ax.plot(xx * av.get("display_scale", 1), z)
-                if ax is mean_ax:
-                    ax.fill_between(
-                        xx * av.get("display_scale", 1),
-                        means - 2 * std,
-                        means + 2 * std,
-                        alpha=0.2,
-                    )
+    def show_trace(self):
+        if not self.live_visible() or not self.w.snapshot:
+            return
+        measurement = self.w.snapshot.measurement
+        if self.w.plot_id != measurement.measurement_id:
+            return
+        stamp = (
+            self.w.plot_id,
+            self.w.plot_revision,
+            tuple(self.w.plot_indices.items()),
+        )
+        self.trace_note.setText(
+            f"Latest electrochemical trace · {measurement.state} · {measurement.point_count} points. The previous trace stays visible during preparation of the next experiment."
+        )
+        if stamp == self.trace_stamp:
+            return
+        self.trace_stamp = stamp
+        axes = self.trace_axes
+        series = list(self.w.plot_series.values())
+        reuse = [s[0] for s in series] == [line.get_label() for line in axes.lines]
+        if not reuse:
+            axes.clear()
+        for i, (label, x, y) in enumerate(series):
+            x, y = display_points(x, y, limit=3000)
+            if reuse:
+                axes.lines[i].set_data(x, y)
             else:
-                image = ax.pcolormesh(
-                    gx * av.get("display_scale", 1),
-                    gy * bv.get("display_scale", 1),
-                    z.reshape(35, 35),
-                    shading="auto",
-                    cmap="viridis",
-                )
-                figure.colorbar(image, ax=ax, shrink=0.7)
-                ax.scatter(
-                    x[:, a] * av.get("display_scale", 1),
-                    x[:, b] * bv.get("display_scale", 1),
-                    s=16,
-                    facecolors="none",
-                    edgecolors="white",
-                )
-                ax.set_ylabel(bv["label"])
-        self.canvas.draw_idle()
+                axes.plot(x, y, label=label)
+        axes.set_xlabel(
+            "Time (s)"
+            if measurement.measurement_type == "chronoamperometry"
+            else "Potential (V)"
+        )
+        axes.set_ylabel("Current (µA)")
+        axes.set_title(
+            "SIMULATED DATA"
+            if self.w.client.info["simulation"]
+            else "Electrochemical measurement"
+        )
+        axes.relim()
+        axes.autoscale_view()
+        if series and not reuse:
+            axes.legend(fontsize=8)
+        self.trace_canvas.draw_idle()
