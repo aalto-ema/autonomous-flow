@@ -292,6 +292,10 @@ def record(engine, state):
 
 
 def run(engine, spec=None, *, resume=False):
+    if not engine.runze.connected or not engine.emstat.connected:
+        raise ValueError(
+            "Connect both the pump and electrochemical instrument before starting or resuming a campaign."
+        )
     old = load(engine)
     if resume:
         if not old or old["status"] in {"completed", "failed", "stopped"}:

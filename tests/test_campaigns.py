@@ -196,11 +196,16 @@ class CampaignEngineTests(unittest.TestCase):
         self.assertEqual(
             self.engine.experiment.snapshot.workflow_phase, "recovery_required"
         )
-        with self.assertRaisesRegex(ValueError, "recovery/cleanup"):
+        with self.assertRaisesRegex(ValueError, "Connect both|recovery/cleanup"):
             self.engine.invoke(
                 "engine", "run_campaign", kwargs={"spec": campaign_spec()}
             )
         self.assertIsNone(self.engine.campaign_status())
+        self.engine.runze.connect(port="simulation")
+        with self.assertRaisesRegex(ValueError, "recovery/cleanup"):
+            self.engine.invoke(
+                "engine", "run_campaign", kwargs={"spec": campaign_spec()}
+            )
         self.engine.experiment.acknowledge_experiment_recovery()
         self.engine.prepare_simulation_example()
         self.assertEqual(self.engine.experiment.snapshot.workflow_phase, "complete")
