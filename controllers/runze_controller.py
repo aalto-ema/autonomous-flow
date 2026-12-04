@@ -15,7 +15,13 @@ from fluidics.runze_fluidics import (
 from fluidics.runze_plumbing import RunzePlumbingConfig, SelectorPortConfig
 from runze.bus import RunzeBus
 from runze.sv07m import SV07M, SV07MStatus
-from runze.sy01b import SY01B, SY01BFlowRateOptions, SY01BFluidPort, SY01BStatus
+from runze.sy01b import (
+    SY01B_MAX_STEPS,
+    SY01B,
+    SY01BFlowRateOptions,
+    SY01BFluidPort,
+    SY01BStatus,
+)
 from runze.types import RunzeDeviceTarget
 
 logger = logging.getLogger(__name__)
@@ -342,6 +348,7 @@ class RunzeController:
                 volume_ml=volume_ml, rpm=rpm, source=source
             ),
             stopped_message="SY01B aspiration was stopped by the user",
+            requested_stroke=(volume_ml, True),
             requires_syringe_ready=True,
         )
 
@@ -355,6 +362,7 @@ class RunzeController:
                 volume_ml=volume_ml, rpm=rpm, destination=destination
             ),
             stopped_message="SY01B dispensing was stopped by the user",
+            requested_stroke=(volume_ml, False),
             requires_syringe_ready=True,
         )
 
@@ -940,6 +948,7 @@ class RunzeController:
         target: RunzeDeviceTarget,
         action: Callable[[SY01B, SV07M], object],
         stopped_message: str,
+        requested_stroke: tuple[float, bool] | None = None,
         requires_syringe_ready: bool = False,
         requires_selector_ready: bool = False,
     ) -> RunzeSnapshot:
@@ -951,6 +960,21 @@ class RunzeController:
         )
 
         try:
+            if requested_stroke is not None:
+                volume, aspirating = requested_stroke
+                steps = syringe.steps_from_volume_ml(volume)
+                try:
+                    position = syringe.query_syringe_position()
+                except Exception:
+                    self._invalidate_status()
+                    raise
+                available = SY01B_MAX_STEPS - position if aspirating else position
+                if steps > available:
+                    action_name = "aspirate" if aspirating else "dispense"
+                    limit = syringe.volume_ml_from_position(available)
+                    raise ValueError(
+                        f"Cannot {action_name} {volume:g} mL at this position. Available to {action_name}: {limit:g} mL."
+                    )
             try:
                 self._notify_before_physical_operation(operation)
                 action(syringe, selector)
