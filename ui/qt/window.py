@@ -1036,6 +1036,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.button("Series…", self.create_series))
         row.addWidget(self.button("Remove", self.remove_queue))
         row.addWidget(self.button("Undo", self.undo_queue))
+        row.addStretch()
         conditions_row = QHBoxLayout()
         group.addLayout(conditions_row)
         conditions_row.addWidget(
@@ -1047,6 +1048,7 @@ class MainWindow(QMainWindow):
                 lambda: edit_conditions(self, repeat=True),
             )
         )
+        conditions_row.addStretch()
         self.queue.itemChanged.connect(self.invalidate_plan)
         self.queue.setAccessibleName("Experiment recipe queue")
         self.plan_button = self.button(

@@ -8,6 +8,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QFormLayout,
     QHBoxLayout,
@@ -91,7 +92,6 @@ class CampaignPage(QWidget):
         self.bounds.setMaximumHeight(240)
         layout.addWidget(self.bounds)
         form = QFormLayout()
-        layout.addLayout(form)
         counts = QHBoxLayout()
         self.initial = integer(5, 1, 200)
         self.total = integer(20, 1, 200)
@@ -105,7 +105,20 @@ class CampaignPage(QWidget):
             field.setMaximumWidth(110)
             counts.addWidget(QLabel(title))
             counts.addWidget(field)
-        form.addRow(counts)
+        counts.addStretch()
+        layout.addLayout(counts)
+        self.setup_columns = QHBoxLayout()
+        layout.addLayout(self.setup_columns)
+        strategy = QFormLayout()
+        for column in (strategy, form):
+            column.setFieldGrowthPolicy(
+                QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint
+            )
+            column.setFormAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+            )
+            self.setup_columns.addLayout(column)
+
         self.mode = ChoiceBox()
         for label, key in [
             ("Balanced · response + uncertainty", "balanced"),
@@ -113,7 +126,7 @@ class CampaignPage(QWidget):
             ("Screening · favor uncertainty", "screening"),
         ]:
             self.mode.addItem(label, key)
-        form.addRow("Selection goal", self.mode)
+        strategy.addRow("Selection goal", self.mode)
         self.ca_target = ChoiceBox()
         self.ca_target.addItem("Average over final N seconds", "ca_tail")
         self.ca_target.addItem("Average between two times", "ca_window")
@@ -126,7 +139,7 @@ class CampaignPage(QWidget):
         form.addRow("Window start", self.ca_start)
         form.addRow("Window end / target time", self.ca_end)
         self.ca_target.currentIndexChanged.connect(self.update_ca_fields)
-        self.update_ca_fields()
+        self.target_form = form
         self.target_potential = number(0, -10, 10, 4, " V")
         self.branch = ChoiceBox()
         self.branch.addItem("Increasing potential", "increasing")
@@ -135,14 +148,22 @@ class CampaignPage(QWidget):
         self.transform.addItem("Maximize signed current", "signed")
         self.transform.addItem("Maximize current magnitude", "absolute")
         self.transform.addItem("Favor more negative current", "negative")
-        self.target_note = QLabel(
-            "CA times are measured from acquisition start, after any conditioning pulse. Window averages are time-weighted; current at a time is interpolated. CV/LSV uses the chosen potential and direction."
-        )
+        self.target_note = QLabel()
         self.target_note.setWordWrap(True)
-        form.addRow(self.target_note)
+        layout.addWidget(self.target_note)
         form.addRow("Target potential (CV/LSV)", self.target_potential)
         form.addRow("Scan direction (CV/LSV)", self.branch)
-        form.addRow("Target value", self.transform)
+        strategy.addRow("Optimize for", self.transform)
+        for combo in (self.mode, self.ca_target, self.branch, self.transform):
+            combo.setSizeAdjustPolicy(ChoiceBox.SizeAdjustPolicy.AdjustToContents)
+            combo.setMinimumWidth(
+                max(
+                    combo.fontMetrics().horizontalAdvance(combo.itemText(i))
+                    for i in range(combo.count())
+                )
+                + 54
+            )
+        self.update_ca_fields()
         actions = QHBoxLayout()
         outer.insertLayout(1, actions)
         for label, action in [
@@ -381,6 +402,28 @@ class CampaignPage(QWidget):
     def update_ca_fields(self):
         mode = self.ca_target.currentData()
         enabled = self.ca_target.isEnabled()
+        for field, visible in (
+            (self.ca_target, enabled),
+            (self.ca_duration, enabled and mode == "ca_tail"),
+            (self.ca_start, enabled and mode == "ca_window"),
+            (self.ca_end, enabled and mode != "ca_tail"),
+            (self.target_potential, not enabled),
+            (self.branch, not enabled),
+        ):
+            self.target_form.setRowVisible(field, visible)
+        cast(QLabel, self.target_form.labelForField(self.ca_end)).setText(
+            "Window end" if mode == "ca_window" else "Sample time"
+        )
+        self.target_note.setText(
+            "Times start after the conditioning pulse. "
+            + (
+                "Current is interpolated at the sample time."
+                if mode == "ca_at_time"
+                else "The average is weighted by time."
+            )
+            if enabled
+            else "Current is evaluated at the selected potential and scan direction."
+        )
         self.ca_duration.setEnabled(enabled and mode == "ca_tail")
         self.ca_start.setEnabled(enabled and mode == "ca_window")
         self.ca_end.setEnabled(enabled and mode in {"ca_window", "ca_at_time"})
@@ -474,6 +517,15 @@ class CampaignPage(QWidget):
 
     def live_visible(self):
         return self.isVisible() and self.sections.currentIndex() == 1
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "setup_columns"):
+            self.setup_columns.setDirection(
+                QBoxLayout.Direction.LeftToRight
+                if self.width() >= 880
+                else QBoxLayout.Direction.TopToBottom
+            )
 
     def showEvent(self, event):
         super().showEvent(event)

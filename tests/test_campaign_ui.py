@@ -75,6 +75,9 @@ class CampaignUITests(unittest.TestCase):
                 page = w.campaign_page
                 page.load_setup()
                 page.ca_target.setCurrentIndex(1)
+                self.assertTrue(page.ca_duration.isHidden())
+                self.assertTrue(page.target_potential.isHidden())
+                self.assertFalse(page.ca_start.isHidden())
                 page.ca_start.setValue(0.5)
                 page.ca_end.setValue(2)
                 self.assertEqual(page.spec()["target"]["kind"], "ca_window")
