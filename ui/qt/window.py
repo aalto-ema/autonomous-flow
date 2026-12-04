@@ -72,6 +72,9 @@ from ui.qt.widgets import (
 )
 
 
+_POLL_TASKS = frozenset({"snapshot", "events", "live-points", "campaign-status"})
+
+
 class MainWindow(QMainWindow):
     # Constructed by the setup/results page builders.
     port_count_note: QLabel
@@ -394,7 +397,11 @@ class MainWindow(QMainWindow):
         return label
 
     def run(self, key, fn, callback=None):
-        if key in self.pending:
+        if (
+            self._closed_ready
+            or key in self.pending
+            or ("close" in self.pending and key in _POLL_TASKS)
+        ):
             return
         self.pending.add(key)
         self.update_activity()
@@ -417,9 +424,7 @@ class MainWindow(QMainWindow):
             "load-result": "Loading measurement data",
             "refresh-status": "Reading instrument status",
         }
-        active: list[str] = sorted(
-            self.pending - {"snapshot", "events", "live-points", "campaign-status"}
-        )
+        active: list[str] = sorted(self.pending - _POLL_TASKS)
         self.activity_label.setText(
             " · ".join(
                 names.get(
@@ -442,7 +447,7 @@ class MainWindow(QMainWindow):
             self.activity_delay.start()
 
     def show_slow_activity(self):
-        if self.pending - {"snapshot", "events", "live-points", "campaign-status"}:
+        if self.pending - _POLL_TASKS:
             self.activity.show()
 
     def toggle_sidebar(self):
@@ -467,8 +472,15 @@ class MainWindow(QMainWindow):
         self.pending.discard(key)
         self.update_activity()
         callback = self.callbacks.pop(key, None)
+        if self._closed_ready or ("close" in self.pending and key in _POLL_TASKS):
+            return
+        if key == "close" and error is not None:
+            self.timer.start()
+            self.campaign_page.timer.start()
         if error is not None:
-            if key in {"snapshot", "reconnect"}:
+            if key in {"snapshot", "reconnect"} or (
+                key == "close" and self.client.disconnected
+            ):
                 self.reconnect_button.show()
             self.message.setText(error or "Engine response timed out.")
             if key == "command-abort":
@@ -548,11 +560,7 @@ class MainWindow(QMainWindow):
         layout.addStretch()
 
     def switch_mode(self):
-        if (
-            self.pending - {"snapshot", "events", "live-points", "campaign-status"}
-            or self.snapshot
-            and self.snapshot.busy
-        ):
+        if self.pending - _POLL_TASKS or self.snapshot and self.snapshot.busy:
             self.message.setText(
                 "Finish or stop the current operation before switching workspace."
             )
@@ -2869,10 +2877,12 @@ class MainWindow(QMainWindow):
                 self.client.detach()
         else:
             close = self.client.close
+        self.timer.stop()
+        self.campaign_page.timer.stop()
+        self.reconnect_button.hide()
         self.settings.setValue("geometry", self.saveGeometry())
 
         def done(_):
-            self.timer.stop()
             self._closed_ready = True
             self.close()
 

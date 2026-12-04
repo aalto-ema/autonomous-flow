@@ -155,9 +155,11 @@ def _serve(root, simulate, ready=None):
             send_lock = threading.Lock()
             reads = ThreadPoolExecutor(max_workers=4, thread_name_prefix="engine-read")
 
-            def send(identifier, response):
+            def send(identifier, response, *, closing=False):
                 try:
                     with send_lock:
+                        if closing:
+                            shutdown.set()
                         connection.send((identifier, response))
                 except (OSError, EOFError):
                     engine.request_pause()
@@ -167,6 +169,7 @@ def _serve(root, simulate, ready=None):
             def execute(
                 identifier, kind, target, name, args, kwargs, token=None, epoch=None
             ):
+                closing = False
                 mutation = False
                 journal_started = False
                 try:
@@ -203,8 +206,7 @@ def _serve(root, simulate, ready=None):
                             )
                         result = engine.invoke(target, name, args, kwargs)
                         response = ("result", result)
-                        if target == "engine" and name == "close":
-                            shutdown.set()
+                        closing = target == "engine" and name == "close"
                 except BaseException as error:
                     response = ("error", f"{type(error).__name__}: {error}")
                 try:
@@ -218,7 +220,7 @@ def _serve(root, simulate, ready=None):
                 finally:
                     with dispatch:
                         active.discard(token)
-                send(identifier, response)
+                send(identifier, response, closing=closing)
 
             nonlocal generation
             try:
@@ -259,7 +261,8 @@ def _serve(root, simulate, ready=None):
             finally:
                 reads.shutdown(wait=False, cancel_futures=True)
                 engine.request_pause()
-                connection.close()
+                with send_lock:
+                    connection.close()
                 lease.release()
 
         # accept() is woken by the client after a successful shutdown request.
