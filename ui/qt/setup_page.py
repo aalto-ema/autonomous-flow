@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from storage.experiment_repository import SourceConfigurationEntry
 from ui.qt.apparatus import ApparatusView
+from ui.qt.widgets import stock_display_name
 from ui.qt.widgets import ChoiceBox as QComboBox
 from ui.qt.widgets import CurrentPageTabs, FractionInput, number
 
@@ -207,7 +208,7 @@ def populate_sources(w, assignments, states, allowances, stocks):
         )
         if p.key != "water":
             for item in stocks:
-                stock.addItem(item.label, item.id)
+                stock.addItem(stock_display_name(item), item.id)
             stock.setCurrentIndex(max(0, stock.findData(entry.source_stock_id)))
         else:
             stock.setEnabled(False)

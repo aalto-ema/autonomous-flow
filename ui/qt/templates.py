@@ -215,7 +215,7 @@ def create_series(w):
     form = QFormLayout()
     layout.addLayout(form)
     stock = QComboBox()
-    stock.addItems([e.source_config_key for e in w.variable_stocks])
+    stock.addItems([w.assigned_stock_name(e) for e in w.variable_stocks])
     low = number(10, 0, 100, 2, " %")
     high = number(50, 0, 100, 2, " %")
     count = integer(5, 2, 100)

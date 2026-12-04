@@ -61,6 +61,7 @@ from ui.qt.protocol_view import ProtocolLegend, ProtocolView, icon
 from ui.qt.theme import STYLE, stylesheet
 from ui.qt.widgets import ChoiceBox as QComboBox
 from ui.qt.widgets import (
+    stock_display_name,
     FractionInput,
     MethodEditor,
     RowsModel,
@@ -1209,7 +1210,7 @@ class MainWindow(QMainWindow):
                 if item:
                     composition = (
                         ", ".join(
-                            f"{entry.source_config_key} {cast(QDoubleSpinBox, self.queue.cellWidget(r, col)).value():.1%}"
+                            f"{self.assigned_stock_name(entry)} {cast(QDoubleSpinBox, self.queue.cellWidget(r, col)).value():.1%}"
                             for col, entry in enumerate(self.variable_stocks, 1)
                             if self.queue.cellWidget(r, col) is not None
                         )
@@ -1264,6 +1265,14 @@ class MainWindow(QMainWindow):
                     f"{self.queue.rowCount()} fresh preparations × {count} measurements = {self.queue.rowCount() * count} measurements. Per-row methods shown in names/tooltips · {self.workflow.currentText()}."
                 )
 
+    def assigned_stock_name(self, entry):
+        stock = next((s for s in self.stocks if s.id == entry.source_stock_id), None)
+        if stock is not None:
+            return stock_display_name(stock)
+        return (
+            "Water" if entry.source_config_key == "water" else entry.source_config_key
+        )
+
     def update_queue_columns(self):
         if self.configuration is None:
             return
@@ -1278,12 +1287,13 @@ class MainWindow(QMainWindow):
         self.queue.setColumnCount(1 + len(self.variable_stocks))
         self.queue.setHorizontalHeaderLabels(
             ["Experiment name"]
-            + [f"{e.source_config_key} (%)" for e in self.variable_stocks]
+            + [f"{self.assigned_stock_name(e)} (%)" for e in self.variable_stocks]
         )
         for r in range(self.queue.rowCount()):
             self.fill_queue(r)
         if not self.queue.rowCount():
             self.add_queue()
+        self.update_fraction_note()
 
     def fill_queue(self, row):
         for col in range(1, self.queue.columnCount()):
@@ -1632,11 +1642,15 @@ class MainWindow(QMainWindow):
         self.plans = plans
         rows = []
         for i, p in enumerate(plans, 1):
+            names = {
+                source.source_config_key: self.assigned_stock_name(source)
+                for source in p.sources
+            }
             for t in p.mixture_transfers:
                 rows.append(
                     [
                         i,
-                        t.source_config_key,
+                        names.get(t.source_config_key, t.source_config_key),
                         f"{t.requested_volume_ml:.6f}",
                         f"{t.nominal_volume_ml:.6f}",
                         t.syringe_steps,

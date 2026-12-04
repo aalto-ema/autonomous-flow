@@ -25,6 +25,10 @@ from palmsens.emstat4s import (
 )
 
 
+def stock_display_name(stock):
+    return f"{stock.batch_name} · {stock.label}" if stock.batch_name else stock.label
+
+
 class Tasks(QObject):
     finished = Signal(str, object, object)
 

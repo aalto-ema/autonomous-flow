@@ -287,6 +287,10 @@ class InterfaceRefinementTests(unittest.TestCase):
             stock = engine.repository.create_source_stock(
                 components=[SourceStockComponentInput(substance, 0.01)]
             )
+            replacement = engine.repository.create_source_stock(
+                components=[SourceStockComponentInput(substance, 0.01)],
+                batch_name="Fresh batch",
+            )
             engine.close()
             client = EngineClient(directory, simulate=True)
             window = MainWindow(client)
@@ -320,6 +324,18 @@ class InterfaceRefinementTests(unittest.TestCase):
                     window.message.text() + " | " + window.source_hint.text(),
                 )
                 self.assertEqual(window.queue.columnCount(), 2)
+                self.assertEqual(
+                    window.queue.horizontalHeaderItem(1).text(), "Demo 10 mM (%)"
+                )
+                selector = window.source_widgets[1][1]
+                selector.setCurrentIndex(selector.findData(replacement))
+                window.save_sources()
+                self.wait(lambda: not window.pending)
+                name = "Fresh batch · Demo 10 mM"
+                self.assertEqual(
+                    window.queue.horizontalHeaderItem(1).text(), f"{name} (%)"
+                )
+                self.assertIn(name, window.queue.item(0, 0).text())
                 before = window.navigation.isVisible()
                 window.toggle_sidebar()
                 self.assertNotEqual(window.navigation.isVisible(), before)

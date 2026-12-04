@@ -295,7 +295,7 @@ class CampaignPage(QWidget):
             variables: list[tuple] = [
                 (
                     f"fraction:{e.source_stock_id}",
-                    f"{e.source_config_key} (%)",
+                    f"{self.w.assigned_stock_name(e)} (%)",
                     self.base["fractions"][str(e.source_stock_id)] * 100,
                     0,
                     100,
