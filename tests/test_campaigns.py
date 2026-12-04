@@ -188,6 +188,36 @@ class CampaignEngineTests(unittest.TestCase):
         )
         self.assertEqual(len(other["records"]), 4)
 
+    def test_recovered_example_runs_complete_two_variable_campaign(self):
+        self.engine.configure_simulation(speed="fast", fail_next_transfer=True)
+        with self.assertRaisesRegex(RuntimeError, "partial movement"):
+            self.engine.runze.aspirate(volume_ml=0.1, rpm=10, source="inlet")
+        self.engine.runze.disconnect()
+        self.assertEqual(
+            self.engine.experiment.snapshot.workflow_phase, "recovery_required"
+        )
+        with self.assertRaisesRegex(ValueError, "recovery/cleanup"):
+            self.engine.invoke(
+                "engine", "run_campaign", kwargs={"spec": campaign_spec()}
+            )
+        self.assertIsNone(self.engine.campaign_status())
+        self.engine.experiment.acknowledge_experiment_recovery()
+        self.engine.prepare_simulation_example()
+        self.assertEqual(self.engine.experiment.snapshot.workflow_phase, "complete")
+        spec = campaign_spec()
+        spec.update(initial_runs=3, total_runs=10, seed=0)
+        spec["variables"][0].update(low=-0.3, high=0.6)
+        spec["variables"].append(
+            dict(key="run_time_s", label="Measurement duration (s)", low=3, high=8)
+        )
+        state = self.engine.invoke("engine", "run_campaign", kwargs={"spec": spec})
+        self.assertEqual(state["status"], "completed", state.get("message"))
+        self.assertEqual(len(state["records"]), 10)
+        self.assertEqual(
+            [r["phase"] for r in state["records"]], ["initial"] * 3 + ["adaptive"] * 7
+        )
+        self.assertEqual(len(self.engine.experiment.list_saved_experiment_runs()), 10)
+
     def test_pause_resume_does_not_repeat_acquisition(self):
         original = self.engine.run_queue
 

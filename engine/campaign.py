@@ -303,7 +303,11 @@ def run(engine, spec=None, *, resume=False):
                 "Resume or finish the existing campaign before creating another."
             )
         spec = validate(engine, spec)
-        if engine.experiment.snapshot.workflow_phase not in {"ready", "inactive"}:
+        if engine.experiment.snapshot.workflow_phase not in {
+            "ready",
+            "inactive",
+            "complete",
+        }:
             raise ValueError(
                 "Finish recovery/cleanup and clear the prepared mixture first."
             )
