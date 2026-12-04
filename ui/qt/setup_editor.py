@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from config.plumbing_profile import parse_plumbing
+from ui.qt.volume_help import TUBE_VOLUME_HELP, show_volume_guide
 from ui.qt.widgets import ChoiceBox as QComboBox
 from ui.qt.widgets import NumericInput as QDoubleSpinBox
 
@@ -35,6 +36,9 @@ class SetupEditor(QDialog):
         )
         note.setWordWrap(True)
         layout.addWidget(note)
+        help_button = QPushButton("How to measure tube volume…")
+        help_button.clicked.connect(lambda: show_volume_guide(self))
+        layout.addWidget(help_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self.table = QTableWidget(10, 4)
         self.table.setHorizontalHeaderLabels(
             ["Port", "Connection", "Label", "Tube volume (mL)"]
@@ -121,6 +125,7 @@ class SetupEditor(QDialog):
             )
             name = QLineEdit(port.label if port else "")
             volume = QDoubleSpinBox()
+            volume.setToolTip(TUBE_VOLUME_HELP)
             volume.setDecimals(4)
             volume.setRange(0, 100)
             volume.setValue(

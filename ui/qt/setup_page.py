@@ -227,7 +227,7 @@ def populate_sources(w, assignments, states, allowances, stocks):
         volume.setValue(max(0, remaining) if remaining is not None else -1)
         volume.setAccessibleName(f"Usable volume for {p.label}")
         volume.setToolTip(
-            "Enter mL after reserves. Zero means empty; −1 means not tracked. Save source assignment changes before editing volume."
+            "Measure or estimate the liquid available in the bottle, then subtract reserves for priming, washing and manual use. This allowance tracks recipe use. Recheck after interruption. Zero means empty; −1 means not tracked. Save source assignments before editing."
         )
         volume.setProperty("edited", False)
         volume.valueChanged.connect(

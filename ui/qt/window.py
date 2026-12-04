@@ -60,6 +60,7 @@ from ui.qt.plot_data import display_points
 from ui.qt.protocol_view import ProtocolLegend, ProtocolView, icon
 from ui.qt.theme import STYLE, stylesheet
 from ui.qt.widgets import ChoiceBox as QComboBox
+from ui.qt.volume_help import HANDLING_VOLUME_HELP, VOLUME_GUIDE
 from ui.qt.widgets import (
     stock_display_name,
     FractionInput,
@@ -1012,10 +1013,7 @@ class MainWindow(QMainWindow):
                 else advanced_form
             ).addRow(label, w)
             w.setAccessibleName(label)
-            w.setToolTip(
-                label
-                + (w.suffix() if isinstance(w, (QSpinBox, QDoubleSpinBox)) else "")
-            )
+            w.setToolTip(HANDLING_VOLUME_HELP.get(label, label + (w.suffix() if isinstance(w, (QSpinBox, QDoubleSpinBox)) else "")))
             (
                 w.currentIndexChanged if isinstance(w, QComboBox) else w.valueChanged
             ).connect(self.invalidate_plan)
@@ -2571,6 +2569,10 @@ class MainWindow(QMainWindow):
             (
                 "Pause and stop",
                 "Pause finishes the current experiment stage and preserves a resumable queue. Stop requests an immediate hardware abort; it can leave liquid partway through a transfer. Inspect and recover before continuing. Closing during a run detaches the UI and requests a stage-boundary pause.",
+            ),
+            (
+                "Volume definitions and calibration",
+                VOLUME_GUIDE,
             ),
             (
                 "Volume accuracy",
