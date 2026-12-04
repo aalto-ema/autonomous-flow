@@ -285,7 +285,7 @@ class ExperimentEngine:
             raise ValueError(
                 "Disconnect both instruments before changing physical plumbing."
             )
-        if self.experiment.snapshot.workflow_phase not in {"ready", "inactive"}:
+        if self.experiment.snapshot.workflow_phase not in {"ready", "inactive", "complete"}:
             raise ValueError(
                 "Complete recovery and clear any prepared mixture before changing plumbing."
             )
