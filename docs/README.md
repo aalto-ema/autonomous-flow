@@ -11,6 +11,10 @@ Reference copies of vendor documentation used by this project:
 
 - [Database entity-relationship diagram](architecture/database_erd.md)
 
+## Experiment design
+
+- [Autonomous electrochemistry literature, feature evaluation and roadmap](autonomous-experimentation.md)
+
 ## Online documentation
 
 - [PyPalmSens documentation](https://pypalmsens.readthedocs.io/)
@@ -19,3 +23,4 @@ Reference copies of vendor documentation used by this project:
 - [Installation and operation](../README.md)
 - [Architecture and migration](migration/README.md)
 - [Hardware validation](migration/hardware-validation.md)
+- [Operator workflow review and proposed bench features](ui-redesign/operator-review/README.md)

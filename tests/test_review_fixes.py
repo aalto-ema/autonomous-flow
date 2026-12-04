@@ -108,3 +108,24 @@ class ReviewRegressions(unittest.TestCase):
             self.assertLessEqual(sum(x), 0.220001)
         with self.assertRaises(ValueError):
             propose(bounds, 0.04, [])
+
+    def test_exploration_favors_unsampled_compositions_independent_of_current(self):
+        from analysis.proposals import propose
+
+        observations = [([0], 1), ([0.25], 10), ([0.5], 0)]
+        bounds = [(0, 1)]
+        explore = propose(bounds, 1, observations, strategy="explore")
+        self.assertGreater(explore[0], 0.95)
+        self.assertLess(propose(bounds, 1, observations)[0], 0.5)
+        reversed_currents = [(x, -y) for x, y in observations]
+        np.testing.assert_array_equal(
+            explore, propose(bounds, 1, reversed_currents, strategy="explore")
+        )
+
+    def test_exploration_cold_start_and_exhausted_bounds(self):
+        from analysis.proposals import propose
+
+        bounds = [(0.25, 0.25)]
+        np.testing.assert_array_equal(propose(bounds, 0.25, [], strategy="explore"), [0.25])
+        with self.assertRaisesRegex(ValueError, "already been measured"):
+            propose(bounds, 0.25, [([0.25], 1.0)], strategy="explore")

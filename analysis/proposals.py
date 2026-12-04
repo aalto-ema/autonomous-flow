@@ -3,7 +3,10 @@
 import numpy as np
 
 
-def propose(bounds, available, observations, *, seed=0):
+def propose(bounds, available, observations, *, seed=0, strategy="maximize"):
+    """Rank feasible candidates by upper confidence bound or posterior deviation."""
+    if strategy not in ("maximize", "explore"):
+        raise ValueError(f"Unknown proposal strategy: {strategy!r}")
     bounds = np.asarray(bounds, dtype=float)
     low, high = bounds.T
     if (
@@ -27,7 +30,6 @@ def propose(bounds, available, observations, *, seed=0):
     if not observations:
         return samples[np.argmin(np.linalg.norm(samples - (low + high) / 2, axis=1))]
     x = np.asarray([row for row, _ in observations])
-    y = np.asarray([value for _, value in observations])
 
     def covariance(a, b):
         return np.exp(-0.5 * np.sum(((a[:, None, :] - b) / 0.2) ** 2, axis=2))
@@ -37,9 +39,12 @@ def propose(bounds, available, observations, *, seed=0):
     factor = np.linalg.cholesky(kernel)
     cross = covariance(x, samples)
     projected = np.linalg.solve(factor, cross)
-    mean = projected.T @ np.linalg.solve(factor, (y - y.mean()) / (y.std() or 1))
     deviation = np.sqrt(np.maximum(0, 1 - np.sum(projected**2, axis=0)))
-    score = mean + 1.5 * deviation
+    score = deviation
+    if strategy == "maximize":
+        y = np.asarray([value for _, value in observations])
+        mean = projected.T @ np.linalg.solve(factor, (y - y.mean()) / (y.std() or 1))
+        score = mean + 1.5 * deviation
     score[cross.max(axis=0) > 1 - 1e-12] = -np.inf
     if not np.isfinite(score).any():
         raise ValueError("All candidate recipes have already been measured.")

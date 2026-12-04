@@ -24,6 +24,7 @@ from ui.qt.widgets import ChoiceBox, table
 def build_results(w):
     layout = w.layouts[4]
     w.search = QLineEdit()
+    w.search.setClearButtonEnabled(True)
     w.search.setPlaceholderText(
         "Search all experiments by name, method, status or date"
     )
@@ -69,17 +70,7 @@ def build_results(w):
     w.selection_timer = QTimer(w)
     w.selection_timer.setSingleShot(True)
     w.selection_timer.setInterval(120)
-    w.selection_timer.timeout.connect(
-        lambda: (
-            w.load_result()
-            if w.result_plot_mode.currentIndex() == 0
-            else w.metric_plot()
-        )
-    )
-    w.result_table.selectionModel().selectionChanged.connect(
-        lambda *_: w.selection_timer.start()
-    )
-    w.result_table.selectionModel().selectionChanged.connect(w.load_objectives)
+    w.selection_timer.timeout.connect(w.load_selected_results)
     chart = QWidget()
     right = QVBoxLayout(chart)
     split.addWidget(chart)
@@ -146,10 +137,7 @@ def build_results(w):
             if index
             else "Select measurements to show their curves here."
         )
-        if index:
-            w.metric_plot()
-        else:
-            w.load_result()
+        w.results_selection_changed()
 
     w.result_plot_mode.currentIndexChanged.connect(change_plot)
     w.saved_canvas = FigureCanvasQTAgg(Figure(figsize=(7, 4), tight_layout=True))
@@ -193,4 +181,6 @@ def build_results(w):
     drawer.hide()
     detail_toggle.toggled.connect(drawer.setVisible)
     w.metric_rows = []
+    w.result_table.selectionModel().selectionChanged.connect(w.results_selection_changed)
+    w.result_model.modelReset.connect(w.results_selection_changed)
     w.refresh_results()

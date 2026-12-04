@@ -4,7 +4,7 @@ import os
 import tempfile
 import time
 import unittest
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -104,6 +104,61 @@ class RedesignTests(unittest.TestCase):
                 window.result_table.selectRow(0)
                 self.wait(lambda: window._last_measurement is not None)
                 self.assertTrue(window.saved_axes.lines)
+                previous = window._last_measurement
+                window.search.setText("unmatched-query")
+                self.wait(lambda: not window.result_records)
+                self.assertIn(
+                    "No matching measurements", window.result_plot_hint.text()
+                )
+                self.assertFalse(window.saved_axes.lines)
+                self.assertIsNone(window._last_measurement)
+                self.assertFalse(window.objective_model.rows)
+                window.result_plot_mode.setCurrentIndex(1)
+                with patch("ui.qt.window.QFileDialog.getSaveFileName") as save:
+                    window.export_bundle()
+                    save.assert_not_called()
+                window.show_loaded(previous)
+                self.assertEqual(window.result_plot_mode.currentIndex(), 0)
+                self.assertIs(window._last_measurement, previous)
+                self.assertTrue(window.saved_axes.lines)
+            finally:
+                window.timer.stop()
+                window._closed_ready = True
+                window.close()
+                client.close()
+
+    def test_maintenance_buttons_follow_phase_connection_and_command_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            client = EngineClient(directory, simulate=True)
+            window = MainWindow(client)
+            try:
+                self.wait(lambda: window.snapshot is not None and not window.pending)
+                base = window.snapshot
+                buttons = {
+                    button.text(): button
+                    for button, _ in window.maintenance_prerequisites
+                }
+                rinse = buttons["Rinse lines"]
+                empty = buttons["Empty maintained lines"]
+                for phase in ("not_started", "sources_recovered", "sources_rinsed"):
+                    window.snapshot = replace(
+                        base,
+                        runze_connected=True,
+                        experiment=replace(
+                            base.experiment, line_maintenance_phase=phase
+                        ),
+                    )
+                    window.update_buttons()
+                    self.assertEqual(rinse.isEnabled(), phase == "sources_recovered")
+                    self.assertEqual(empty.isEnabled(), phase == "sources_rinsed")
+                    self.assertEqual(window.purge_button.isEnabled(), empty.isEnabled())
+                window.pending.add("command-wash")
+                window.update_buttons()
+                self.assertFalse(window.purge_button.isEnabled())
+                window.pending.remove("command-wash")
+                window.snapshot = replace(window.snapshot, runze_connected=False)
+                window.update_buttons()
+                self.assertFalse(window.purge_button.isEnabled())
             finally:
                 window.timer.stop()
                 window._closed_ready = True

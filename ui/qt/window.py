@@ -1478,10 +1478,14 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(dialog)
         self.note(
             layout,
-            "Objective: maximize mean scan maximum current. Only compatible completed measurements with the same method, stocks and protocol are used. Suggestions must pass delivery review.",
+            "Suggestions use completed experiments with matching stocks, fixed fractions, method settings and flow mode.",
         )
         form = QFormLayout()
         layout.addLayout(form)
+        goal = QComboBox()
+        goal.addItem("Find higher mean scan maximum current", "maximize")
+        goal.addItem("Explore poorly sampled compositions", "explore")
+        form.addRow("Experiment goal", goal)
         fields = []
         for entry in self.variable_stocks:
             row = QHBoxLayout()
@@ -1509,6 +1513,8 @@ class MainWindow(QMainWindow):
         buttons.accepted.connect(accept_bounds)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
+        strategy = goal.currentData()
+        goal_label = goal.currentText()
         bounds = [(low.value() / 100, high.value() / 100) for low, high in fields]
         fixed = {
             e.source_stock_id: e.locked_fraction
@@ -1534,32 +1540,41 @@ class MainWindow(QMainWindow):
                 fractions = {f.source_stock_id: f.fraction for f in row.fractions}
                 if all(abs(fractions.get(k, 0) - v) < 1e-6 for k, v in fixed.items()):
                     observations.append(([fractions.get(k, 0) for k in ids], row.value))
-            return propose(
+            training = observations[-250:]
+            values = propose(
                 bounds,
                 1 - sum(fixed.values()),
-                observations[-250:],
+                training,
                 seed=self.proposal_count,
+                strategy=strategy,
             )
+            return values, len(training)
 
-        def ready(values):
+        def ready(result):
+            values, count = result
             if revision != self.draft_revision:
                 self.message.setText("Recipe changed. Request a fresh suggestion.")
                 return
             fractions = ", ".join(
-                f"{e.source_config_key} {v:.2%}"
+                f"{e.source_config_key} {v:.4%}"
                 for e, v in zip(self.variable_stocks, values)
+            )
+            evidence = (
+                f"Model used {count} compatible completed mixture(s)."
+                if count
+                else "Starting recipe near the center of the bounds. No matching results yet."
             )
             if (
                 QMessageBox.question(
                     self,
                     "Review proposed recipe",
-                    f"{fractions}. Add this proposal to the draft queue for delivery review?",
+                    f"{goal_label}\n{evidence}\n\n{fractions}\n\nAdd this proposal to the draft queue for delivery review?",
                 )
                 != QMessageBox.StandardButton.Yes
             ):
                 return
             self.proposal_count += 1
-            self.append_recipe(f"Proposed recipe {self.proposal_count}", values)
+            self.append_recipe(f"Proposal {self.proposal_count} · {goal_label}", values)
             self.build_plan()
 
         self.run("proposal", calculate, ready)
@@ -1887,7 +1902,46 @@ class MainWindow(QMainWindow):
         return self.result_records[source.row()]
 
     def selected_result(self):
-        return self.result_for_index(self.result_table.currentIndex())
+        selection = self.result_table.selectionModel()
+        current = selection.currentIndex()
+        if selection.isSelected(current):
+            return self.result_for_index(current)
+        rows = selection.selectedRows()
+        if not rows:
+            raise ValueError("Select a saved measurement first.")
+        return self.result_for_index(rows[0])
+
+    def results_selection_changed(self, *args):
+        self.selection_timer.stop()
+        self._last_measurement = None
+        self.loaded_curves = []
+        self.metric_rows = []
+        self.metric_groups = {}
+        self.result_metric_choice.clear()
+        self.objective_model.replace([])
+        self.loaded_note.clear()
+        self.saved_axes.clear()
+        self.saved_axes.set_axis_off()
+        self.saved_canvas.draw_idle()
+        if self.result_table.selectionModel().hasSelection():
+            hint = "Select measurements with compatible axes to compare their curves."
+            if self.result_plot_mode.currentIndex() == 1:
+                hint = "Select a response and substance to compare."
+            self.selection_timer.start()
+        elif self.result_records:
+            hint = "Select one or more measurements to plot."
+        elif self.search.text().strip():
+            hint = "No matching measurements. Clear or change the search."
+        else:
+            hint = "No saved experiment measurements in this workspace."
+        self.result_plot_hint.setText(hint)
+
+    def load_selected_results(self):
+        self.load_objectives()
+        if self.result_plot_mode.currentIndex() == 0:
+            self.load_result()
+        else:
+            self.metric_plot()
 
     def load_result(self, *args):
         try:
@@ -1903,7 +1957,7 @@ class MainWindow(QMainWindow):
             len({item.measurement_type == "chronoamperometry" for _, item in records})
             > 1
         ):
-            self.message.setText("Choose curves with the same x-axis units.")
+            self.result_plot_hint.setText("Choose curves with the same x-axis units.")
             return
         selection = tuple(item.measurement_id for _, item in records)
 
@@ -1914,8 +1968,9 @@ class MainWindow(QMainWindow):
                 self.result_for_index(i)[1].measurement_id
                 for i in self.result_table.selectionModel().selectedRows()
             )
-            if current and current != selection:
-                self.load_result()
+            if current != selection:
+                if current:
+                    self.load_result()
                 return
             self.show_comparison(values)
 
@@ -1931,6 +1986,8 @@ class MainWindow(QMainWindow):
         )
 
     def show_loaded(self, measurement):
+        self.result_table.clearSelection()
+        self.selection_timer.stop()
         self.show_comparison([measurement])
 
     def show_comparison(self, measurements):
@@ -1939,12 +1996,18 @@ class MainWindow(QMainWindow):
         self._last_measurement = measurements[0]
         self.metric_rows = []
         self.loaded_curves = measurements
+        self.result_plot_hint.setText(
+            "Showing one measurement. Ctrl/Cmd-click another row to compare."
+            if len(measurements) == 1
+            else f"Comparing {len(measurements)} measurements."
+        )
         series = [
             (f"Curve {i + 1} · {s.label}", s.x_values, s.currents_ua)
             for i, m in enumerate(measurements)
             for s in m.series
         ]
         self.draw_series(series, measurements[0].measurement_type, saved=True)
+        self.saved_axes.set_axis_on()
         if self.mark_peaks.isChecked():
             for _, x, y in series:
                 if len(y):
@@ -2010,6 +2073,14 @@ class MainWindow(QMainWindow):
         def draw(rows):
             if self.result_plot_mode.currentIndex() != 1:
                 return
+            current = [
+                self.result_for_index(i)
+                for i in self.result_table.selectionModel().selectedRows()
+            ]
+            if current != records:
+                if current:
+                    self.metric_plot()
+                return
             groups = {}
             for substance, metric, unit, version, x, y, identifier in rows:
                 groups.setdefault(
@@ -2020,8 +2091,9 @@ class MainWindow(QMainWindow):
                 self.metric_groups = {}
                 self.metric_rows = []
                 self.saved_axes.clear()
+                self.saved_axes.set_axis_off()
                 self.saved_canvas.draw_idle()
-                self.message.setText(
+                self.result_plot_hint.setText(
                     "No paired concentrations and objectives for these rows."
                 )
                 return
@@ -2050,6 +2122,7 @@ class MainWindow(QMainWindow):
             + ". Switch Plot to measurement curves to restore the original data."
         )
         self.saved_axes.clear()
+        self.saved_axes.set_axis_on()
         self.metric_rows = groups[key]
         self.metric_label = key
         x, y, _ = zip(*self.metric_rows)
@@ -2068,7 +2141,10 @@ class MainWindow(QMainWindow):
         import zipfile
         from pathlib import Path
 
-        if not getattr(self, "metric_rows", None) and not self._last_measurement:
+        metric_view = self.result_plot_mode.currentIndex() == 1
+        if (metric_view and not self.metric_rows) or (
+            not metric_view and not self._last_measurement
+        ):
             self.message.setText("Load curves or plot a concentration series first.")
             return
         path, _ = QFileDialog.getSaveFileName(
@@ -2088,7 +2164,7 @@ class MainWindow(QMainWindow):
                     out.writestr("figure.png", image.getvalue())
                     stream = io.StringIO(newline="")
                     writer = csv.writer(stream)
-                    if getattr(self, "metric_rows", None):
+                    if metric_view:
                         writer.writerow(
                             ["concentration_mol_l", self.metric_label, "measurement_id"]
                         )
@@ -2158,12 +2234,16 @@ class MainWindow(QMainWindow):
             _, m = self.selected_result()
         except ValueError:
             return
-        self.run(
-            "objectives",
-            lambda: self.client.experiment.current_measurement_objectives(
-                measurement_id=m.measurement_id
-            ),
-            lambda items: self.objective_model.replace(
+
+        def display(items):
+            try:
+                _, current = self.selected_result()
+            except ValueError:
+                return
+            if current.measurement_id != m.measurement_id:
+                self.load_objectives()
+                return
+            self.objective_model.replace(
                 [
                     [
                         i.metric_name,
@@ -2174,7 +2254,14 @@ class MainWindow(QMainWindow):
                     ]
                     for i in items
                 ]
+            )
+
+        self.run(
+            "objectives",
+            lambda: self.client.experiment.current_measurement_objectives(
+                measurement_id=m.measurement_id
             ),
+            display,
         )
 
     def browse_sessions(self):
@@ -2255,6 +2342,8 @@ class MainWindow(QMainWindow):
         self.purge_button = self.button(
             "Continue with air purge…", self.confirm_air_purge
         )
+        self.maintenance_prerequisites = [(self.purge_button, "sources_rinsed")]
+        self.purge_button.setEnabled(False)
         wash.addWidget(self.purge_button)
         procedures = (
             (
@@ -2262,24 +2351,31 @@ class MainWindow(QMainWindow):
                 "Return recoverable source liquid and clear the cell. Review a plan first: it supplies the maintenance volumes.",
                 "Recover source lines",
                 self.recover_lines,
+                None,
             ),
             (
                 "2  Rinse recovered lines",
                 "Wash the recovered source tubing with water. Available only after source recovery; the engine checks the required state.",
                 "Rinse lines",
                 lambda: self.call("experiment", "rinse_recovered_source_lines"),
+                "sources_recovered",
             ),
             (
                 "3  Empty with air",
                 "Clear liquid from maintained lines using air after rinsing. Inspect the apparatus before its next use.",
                 "Empty maintained lines",
                 self.confirm_air_purge,
+                "sources_rinsed",
             ),
         )
-        for title, description, action, callback in procedures:
+        for title, description, action, callback, prerequisite in procedures:
             group = self.group(title, layout)
             self.note(group, description)
-            group.addWidget(self.button(action, callback))
+            button = self.button(action, callback)
+            group.addWidget(button)
+            if prerequisite:
+                button.setEnabled(False)
+                self.maintenance_prerequisites.append((button, prerequisite))
         recovery = self.group("Interruption and troubleshooting", layout)
         self.note(
             recovery,
@@ -2705,9 +2801,6 @@ class MainWindow(QMainWindow):
         self.next_page_index = page
         self.continue_button.setText(action)
         self.next_step.setText(hint)
-        self.purge_button.setEnabled(
-            e.workflow_phase == "sources_rinsed" and not s.busy
-        )
         self.recovery_note.setText(
             f"Workflow: {e.workflow_phase}. Source maintenance: {e.line_maintenance_phase}. "
             + (e.error_message or s.error or "")
@@ -2803,6 +2896,14 @@ class MainWindow(QMainWindow):
         )
         for b in self.action_buttons:
             b.setEnabled(not s.busy and not pending_command)
+        for button, phase in self.maintenance_prerequisites:
+            button.setEnabled(
+                not s.busy
+                and not pending_command
+                and s.runze_connected
+                and e.workflow_phase != "recovery_required"
+                and e.line_maintenance_phase == phase
+            )
         self.pause.setEnabled(s.busy and e.manual_play_state != "pause_requested")
         self.pause.setText(
             "Pause requested" if e.manual_play_state == "pause_requested" else "Pause"
