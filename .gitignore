@@ -50,3 +50,8 @@ engine.lock
 commands.sqlite3*
 engine.log
 workspace-mode.json
+
+# Workspace calibration measurements and archives
+calibration.json
+calibration.tmp
+calibration-history/

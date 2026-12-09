@@ -48,8 +48,14 @@ class RunzeSnapshot:
 
 
 class RunzeController:
-    def __init__(self, *, plumbing: RunzePlumbingConfig | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        plumbing: RunzePlumbingConfig | None = None,
+        syringe_volume_ml: float = 5.0,
+    ) -> None:
         self._plumbing = plumbing
+        self._syringe_volume_ml = syringe_volume_ml
         self._fluidics: RunzeFluidics | None = None
 
         self._bus: RunzeBus | None = None
@@ -200,7 +206,9 @@ class RunzeController:
             bus = RunzeBus(port=port, trace=trace)
 
             try:
-                syringe = SY01B(bus, address=0x01)
+                syringe = SY01B(
+                    bus, address=0x01, syringe_volume_ml=self._syringe_volume_ml
+                )
                 selector = SV07M(bus, address=0x00)
 
                 self._bus = bus
@@ -963,6 +971,60 @@ class RunzeController:
             self._sequence_paused = False
             self._sequence_discard_requested = False
             self._sequence_condition.notify_all()
+
+    def _set_calibrated_capacity(self, capacity, *, require_empty=True):
+        with self._state_lock:
+            if self.busy:
+                raise RuntimeError("Wait for the pump before changing its calibration")
+            if self._syringe is not None:
+                if require_empty:
+                    self._require_empty_syringe(self._syringe)
+                self._syringe.syringe_volume_ml = capacity
+            self._syringe_volume_ml = capacity
+
+    def _calibration_water_sequence(
+        self, *, source_port, steps, rpm, aspiration_rpm, purge=False
+    ):
+        """Water-only collection at OUT; preparation/purge use the same sequencer."""
+
+        def perform(fluidics):
+            syringe, selector = self._require_devices()
+            self._run_sequence_step(
+                name="Calibration: select air"
+                if purge
+                else "Calibration: select water",
+                target="sv07m",
+                action=lambda: selector.ensure_port(source_port),
+            )
+            remaining = steps
+            while remaining:
+                chunk = min(SY01B_MAX_STEPS, remaining)
+                volume = syringe.volume_ml_from_position(chunk)
+                self._run_sequence_step(
+                    name="Calibration: aspirate air"
+                    if purge
+                    else "Calibration: aspirate water",
+                    target="sy01b",
+                    action=lambda: syringe.aspirate_ml(
+                        volume, rpm=aspiration_rpm, source="inlet"
+                    ),
+                )
+                self._run_sequence_step(
+                    name="Calibration: purge to outlet"
+                    if purge
+                    else "Calibration: dispense water to outlet",
+                    target="sy01b",
+                    action=lambda: syringe.empty_syringe(rpm=rpm, destination="outlet"),
+                )
+                remaining -= chunk
+
+        return self._run_sequence_operation(
+            operation="Water calibration purge"
+            if purge
+            else "Water calibration collection",
+            action=perform,
+            emergency_stopped_message="Calibration interrupted; inspect and recover before continuing",
+        )
 
     def _replace_plumbing(self, profile):
         with self._state_lock:

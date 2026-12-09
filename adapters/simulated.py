@@ -184,6 +184,7 @@ class SimulatedRunzeController(RunzeController):
             raise RuntimeError("Already connected")
         self._bus = cast(RunzeBus, SimpleNamespace(connected=True, close=lambda: None))
         self._syringe = SimulatedSyringe()
+        self._syringe.syringe_volume_ml = self._syringe_volume_ml
         self._selector = SimulatedSelector()
         self._syringe_state = self._selector_state = "ready"
         assert self._plumbing is not None

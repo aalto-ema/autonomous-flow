@@ -47,6 +47,7 @@ READ_ONLY = frozenset(
         "settings_fingerprint",
         "snapshot",
         "campaign_status",
+        "calibration_profile",
         "source_fraction_for_concentration",
         "source_line_state_editable",
         "source_setup_identity",
@@ -115,7 +116,10 @@ class ExperimentEngine:
             mode_file.write_text(json.dumps({"simulation": bool(simulate)}))
         self.plumbing = load_plumbing(self.root)
         self.simulation = simulate
-        from config.instrument_profile import minimum_stroke_ml as configured_minimum
+        from config.instrument_profile import (
+            minimum_stroke_ml as configured_minimum,
+            syringe_capacity_ml,
+        )
 
         self.minimum_stroke_ml = (
             configured_minimum(self.root)
@@ -146,13 +150,17 @@ class ExperimentEngine:
         if simulate:
             from adapters.simulated import SimulatedEmStat, SimulatedRunzeController
 
-            self.runze = SimulatedRunzeController(plumbing=self.plumbing)
+            self.runze = SimulatedRunzeController(
+                plumbing=self.plumbing, syringe_volume_ml=syringe_capacity_ml(self.root)
+            )
             instrument = SimulatedEmStat()
             instrument.solution_provider = self._simulation_solution
         else:
             from adapters.palmsens_worker import PalmSensWorker
 
-            self.runze = RunzeController(plumbing=self.plumbing)
+            self.runze = RunzeController(
+                plumbing=self.plumbing, syringe_volume_ml=syringe_capacity_ml(self.root)
+            )
             instrument = PalmSensWorker()
         self.protocol_tracker = ProtocolTracker()
         self.instrument = instrument
@@ -167,6 +175,9 @@ class ExperimentEngine:
             emstat_controller=self.emstat,
             repository=self.repository,
         )
+        from engine.calibration import CalibrationService
+
+        self._calibration = CalibrationService(self)
         self._refresh_protocol_sources()
         self.runze.set_step_observer(self.protocol_tracker.observe)
         self.emstat.set_step_observer(self.protocol_tracker.observe)
@@ -276,6 +287,51 @@ class ExperimentEngine:
         self.repository.record_recipe_allowance(stock_id=None, volume_ml=100)
         return True
 
+    def calibration_profile(self):
+        return self._calibration.profile()
+
+    def calibration_save(self, *, equipment, notes):
+        return self._calibration.save(equipment, notes)
+
+    def calibration_tube(self, *, target, reading):
+        return self._calibration.tube(target, reading)
+
+    def calibration_apply_tubes(self):
+        return self._calibration.apply_tubes()
+
+    def calibration_prepare(
+        self, *, kind, source_port, rpm, aspiration_rpm, confirmed=False
+    ):
+        return self._calibration.prepare(
+            kind, source_port, rpm, aspiration_rpm, confirmed
+        )
+
+    def calibration_run(
+        self, *, requested_ml=10.0, verification=False, confirmed=False
+    ):
+        return self._calibration.run(requested_ml, verification, confirmed)
+
+    def calibration_record(self, *, run_id, initial_ml, final_ml):
+        return self._calibration.record(run_id, initial_ml, final_ml)
+
+    def calibration_propose(self):
+        return self._calibration.propose()
+
+    def calibration_activate(self):
+        return self._calibration.activate()
+
+    def calibration_exclude(self, *, run_id):
+        return self._calibration.exclude(run_id)
+
+    def calibration_finish(self, *, confirmed=False):
+        return self._calibration.finish(confirmed)
+
+    def calibration_import(self, *, payload):
+        return self._calibration.import_profile(payload)
+
+    def calibration_reset(self):
+        return self._calibration.reset()
+
     def configure_plumbing(self, payload):
         if self.experiment.busy or self.emstat.busy or self.runze.busy:
             raise ValueError(
@@ -317,7 +373,10 @@ class ExperimentEngine:
         assignments = {e.selector_port: e for e in current.entries}
         entries = tuple(
             assignments[p.number]
-            if previous.get(p.number) == p and p.number in assignments
+            if p.number in assignments
+            and p.number in previous
+            and previous[p.number].key == p.key
+            and previous[p.number].source_kind == p.source_kind
             else SourceConfigurationEntry(p.number, p.key, None, p.key == "water")
             for p in profile.liquid_sources
         )
@@ -425,8 +484,24 @@ class ExperimentEngine:
             return attr
         if direct_command(name):
             return attr(*args, **(kwargs or {}))
+        if name in {
+            "run_queue",
+            "run_campaign",
+            "prepare_mixture",
+            "run_experiment",
+            "run_flow_cell_measurement",
+            "prime_required_sources",
+            "start_manual_play",
+            "configure_plumbing",
+            "replace_source_configuration",
+        } and self._calibration._load().get("restore_required"):
+            raise ValueError(
+                "Finish calibration: move OUT to waste and run the purge in Setup → Calibration before experiments or configuration changes"
+            )
         if not self._admission.acquire(blocking=False):
             raise RuntimeError("Another operation is running; pause or stop it first")
+        if not name.startswith("calibration_"):
+            self._calibration.prepared = None
         self._operation = name.replace("_", " ")
         self._error = None
         self.publish("started", self._operation)

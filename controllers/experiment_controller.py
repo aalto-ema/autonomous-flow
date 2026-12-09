@@ -1102,6 +1102,42 @@ class ExperimentController:
                 last_operation="idle simulation workflow reset for example"
             )
 
+    def _run_water_calibration(self, action):
+        """Checkpoint a water-only calibration independently of experiment recipes."""
+        if (
+            self.snapshot.workflow_phase not in {"ready", "inactive", "complete"}
+            or self.snapshot.manual_play_state != "inactive"
+        ):
+            raise ValueError(
+                "Finish or recover the current workflow before calibration"
+            )
+        self._require_no_prepared_mixture("calibrate")
+        self._acquire_operation(state="line_maintenance", operation="Water calibration")
+        try:
+            with self._state_lock:
+                self._active_plan = self._manual_play_sequence = None
+                for port in self._plumbing.liquid_sources:
+                    self._set_line_state_locked(
+                        port.number,
+                        "unknown",
+                        reason="Water calibration: inspect stock lines before experiments",
+                    )
+                self._physical_operation_checkpointed = True
+                self._save_checkpoint_locked(
+                    last_operation="water calibration", operation_in_progress=True
+                )
+            result = action()
+            with self._state_lock:
+                self._workflow_phase = "complete"
+                self._line_maintenance_phase = "complete"
+        except BaseException as error:
+            self._finish_with_error(error)
+            raise
+        self._finish_physical_success(
+            last_operation="water calibration completed; inspect line contents"
+        )
+        return result
+
     def acknowledge_experiment_recovery(self) -> None:
         """Clear the blocked experiment checkpoint after explicit recovery."""
         with self._state_lock:
@@ -3650,6 +3686,9 @@ class ExperimentController:
                 plan.cleanup_settings.source_line_additional_rinse_volume_ml
             ),
             "volume_basis": "requested recipe; nominal commands are step-rounded, not measured",
+            "syringe_capacity_ml": getattr(
+                self.runze_controller, "syringe_capacity_ml", None
+            ),
             "commanded_total_volume_ml": math.fsum(
                 t.nominal_volume_ml for t in plan.mixture_transfers
             ),
