@@ -62,6 +62,10 @@ Tests include an isolated simulated engine, Qt planning/run/results, pause/resum
 See [migration and architecture](docs/migration/README.md) and [physical validation](docs/migration/hardware-validation.md). Software checks do not establish physical delivery accuracy.
 
 
-The connected-port editor on Instruments and sources maps ports 1–10 to stock bottles, water, air, mixing vessel, flow cell and waste. Devices may remain connected while idle. Finish any active queue/campaign, clear prepared mixtures, and complete required recovery/cleanup before changing this profile. Saving clears bottle assignments and requires checking the new line configuration. Tube volumes must match the apparatus. The diagram and execution engine load the same workspace profile.
+The connected-port editor on Instruments and sources maps ports 1–10 to stock bottles, water, air, mixing vessel, flow cell and waste. Devices may remain connected while idle. Finish any active queue/campaign, clear prepared mixtures, and complete required recovery/cleanup before changing this profile. Saving preserves stock assignments for unchanged source identities and requires checking the new line configuration. Tube volumes must match the apparatus. The diagram and execution engine load the same workspace profile.
 
 Experiment templates retain the method, handling and cleaning settings, source identities and a recipe. Existing stock records remain available between launches. Starting-method presets provide CA, CV and LSV entry points.
+
+## Water calibration
+
+Use **Setup → Calibration** to record tube volumes, run automatic water collections (10 mL by default), and verify an optional dosing correction. The initial acceptance limit is editable and defaults to ±5%. The guide supports different measuring-cylinder graduations, exports/imports calibration reports, and works in simulation. A new measured verification must pass before a correction can affect future dosing. See the [step-by-step guide](docs/calibration-guide.md).

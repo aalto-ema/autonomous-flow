@@ -59,6 +59,7 @@ from ui.qt.conditions import summary as condition_summary
 from ui.qt.plot_data import display_points
 from ui.qt.protocol_view import ProtocolLegend, ProtocolView, icon
 from ui.qt.theme import STYLE, stylesheet
+from ui.qt.calibration_page import CalibrationPage
 from ui.qt.widgets import ChoiceBox as QComboBox
 from ui.qt.volume_help import HANDLING_VOLUME_HELP, VOLUME_GUIDE
 from ui.qt.widgets import (
@@ -78,6 +79,7 @@ _POLL_TASKS = frozenset({"snapshot", "events", "live-points", "campaign-status"}
 
 class MainWindow(QMainWindow):
     # Constructed by the setup/results page builders.
+    calibration_page: CalibrationPage
     selection_timer: QTimer
     port_count_note: QLabel
     port: QComboBox
@@ -639,23 +641,29 @@ class MainWindow(QMainWindow):
 
         def saved(_):
             self._port_draft = None
-            self.plumbing = load_plumbing(self.client.root)
-            for view in self.findChildren(ApparatusView):
-                view.set_plumbing(self.plumbing)
-            self.selector_port.clear()
-            for port in self.plumbing.selector_ports:
-                self.selector_port.addItem(
-                    f"{port.label} (port {port.number})", port.number
-                )
-            used = len(self.plumbing.selector_ports)
-            self.port_count_note.setText(
-                f"{used} of 10 selector ports assigned · {10 - used} available."
-            )
+            self.refresh_plumbing()
             self.invalidate_plan()
             self.reload_sources()
             self.message.setText("Ports applied. Review stock assignments in Setup.")
 
         self.call("engine", "configure_plumbing", {"payload": dialog.payload}, saved)
+
+    def refresh_plumbing(self):
+        self.plumbing = load_plumbing(self.client.root)
+        for view in self.findChildren(ApparatusView):
+            view.set_plumbing(self.plumbing)
+        self.selector_port.clear()
+        for port in self.plumbing.selector_ports:
+            self.selector_port.addItem(
+                f"{port.label} (port {port.number})", port.number
+            )
+        used = len(self.plumbing.selector_ports)
+        self.port_count_note.setText(
+            f"{used} of 10 selector ports assigned · {10 - used} available."
+        )
+        if hasattr(self, "calibration_page"):
+            self.calibration_page.update_sources()
+            self.calibration_page.reload()
 
     def _sources(self):
         from ui.qt.setup_page import build_setup
@@ -1017,7 +1025,8 @@ class MainWindow(QMainWindow):
             w.setToolTip(
                 HANDLING_VOLUME_HELP.get(
                     label,
-                    label + (w.suffix() if isinstance(w, (QSpinBox, QDoubleSpinBox)) else ""),
+                    label
+                    + (w.suffix() if isinstance(w, (QSpinBox, QDoubleSpinBox)) else ""),
                 )
             )
             (
@@ -2672,10 +2681,7 @@ class MainWindow(QMainWindow):
                 "Pause and stop",
                 "Pause finishes the current experiment stage and preserves a resumable queue. Stop requests an immediate hardware abort; it can leave liquid partway through a transfer. Inspect and recover before continuing. Closing during a run detaches the UI and requests a stage-boundary pause.",
             ),
-            (
-                "Volume definitions and calibration",
-                VOLUME_GUIDE,
-            ),
+            ("Volume definitions and calibration", VOLUME_GUIDE),
             (
                 "Volume accuracy",
                 "Requested volumes describe the recipe. Commanded volumes describe rounded syringe steps, not measured delivery. Tubing dead volume, bubbles, leaks, viscosity, valve condition and calibration still affect delivered amounts. The provisional 0.05 mL minimum stroke is a configuration safeguard, not a verified accuracy limit.",
@@ -2887,6 +2893,8 @@ class MainWindow(QMainWindow):
                 bar.setValue(position)
 
     def update_buttons(self):
+        if hasattr(self, "calibration_page"):
+            self.calibration_page.update_controls()
         if self.snapshot is None:
             return
         s = self.snapshot

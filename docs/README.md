@@ -11,6 +11,11 @@ Reference copies of vendor documentation used by this project:
 
 - [Database entity-relationship diagram](architecture/database_erd.md)
 
+## Calibration
+
+- [Guided water calibration](calibration-guide.md)
+- [Volume definitions and delivery error mechanisms](volume-calibration.md)
+
 ## Experiment design
 
 - [Autonomous electrochemistry literature, feature evaluation and roadmap](autonomous-experimentation.md)

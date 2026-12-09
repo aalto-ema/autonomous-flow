@@ -136,6 +136,10 @@ def build_setup(w):
         w.button("Edit apparatus / add source…", w.configure_ports, primary=True)
     )
     apparatus_layout.addStretch()
+    from ui.qt.calibration_page import CalibrationPage
+
+    w.calibration_page = CalibrationPage(w)
+    tabs.addTab(w.calibration_page, "Calibration")
     if w.client.info["simulation"]:
         simulation = QWidget()
         sim = QVBoxLayout(simulation)
