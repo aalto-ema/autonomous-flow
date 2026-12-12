@@ -17,7 +17,11 @@ from config.calibration import (
     targets,
     tube_reading,
 )
-from config.instrument_profile import calibration_evidence, save_syringe_capacity, syringe_capacity_ml
+from config.instrument_profile import (
+    calibration_evidence,
+    save_syringe_capacity,
+    syringe_capacity_ml,
+)
 from config.plumbing_profile import parse_plumbing
 from runze.sy01b import SY01B_MAX_STEPS, SY01B_MAX_DYNAMIC_SPEED_RPM
 
@@ -258,7 +262,7 @@ class CalibrationService:
         self._write(data)
         return self.profile()
 
-    def run(self, requested_ml, verification, confirmed):
+    def run(self, requested_ml, verification, confirmed, dose_count=1):
         self._idle()
         data = self._load()
         if not confirmed or not self.prepared:
@@ -293,7 +297,23 @@ class CalibrationService:
             raise ValueError(
                 "Collect at least 20 cylinder divisions, or use a finer cylinder"
             )
-        steps = math.floor(requested_ml / capacity * SY01B_MAX_STEPS + 0.5)
+        if type(dose_count) is not int or not 1 <= dose_count <= 200:
+            raise ValueError("Choose 1–200 doses per cylinder")
+        if dose_count != 1 and (verification or settings["kind"] != "route"):
+            raise ValueError("Repeated doses are for bottle-to-vessel validation only")
+        dose_ml = requested_ml / dose_count
+        dose_steps = math.floor(dose_ml * (SY01B_MAX_STEPS / capacity) + 0.5)
+        if (
+            dose_steps < 1
+            or dose_steps * capacity / SY01B_MAX_STEPS
+            < self.engine.minimum_stroke_ml - 1e-10
+        ):
+            raise ValueError(
+                "Individual dose is below the minimum stroke. Reduce the dose count."
+            )
+        steps = dose_steps * dose_count
+        if steps * capacity / SY01B_MAX_STEPS * 1.1 > eq["capacity_ml"] + 1e-9:
+            raise ValueError("Allow 10% cylinder headroom after step rounding")
         record: dict[str, Any] = dict(
             id=uuid4().hex,
             status="running",
@@ -302,6 +322,8 @@ class CalibrationService:
             verification=bool(verification),
             candidate_id=candidate["id"] if verification and candidate else None,
             requested_ml=requested_ml,
+            dose_count=dose_count,
+            requested_dose_ml=dose_ml,
             commanded_ml=steps * capacity / SY01B_MAX_STEPS,
             steps=steps,
             capacity_ml=capacity,
@@ -324,15 +346,14 @@ class CalibrationService:
                         rpm=settings["rpm"],
                         aspiration_rpm=settings["aspiration_rpm"],
                     )
-                return (
+                for _ in range(dose_count):
                     self.engine.runze.transfer_liquid_to_route_with_common_line_strokes(
-                        volume_ml=requested_ml,
+                        volume_ml=dose_ml,
                         rpm=settings["rpm"],
                         inlet_aspiration_rpm=settings["aspiration_rpm"],
                         source_port=settings["source_port"],
                         destination_port=mixing.number,
                     )
-                )
             finally:
                 self.engine.runze._set_calibrated_capacity(
                     previous_capacity, require_empty=False
@@ -372,6 +393,7 @@ class CalibrationService:
             initial_ml=initial,
             final_ml=final,
             measured_ml=measured,
+            mean_dose_ml=measured / record.get("dose_count", 1),
             error_percent=error,
             within_limit=abs(error) <= record["equipment"]["tolerance_percent"] + 1e-9,
             recorded_at=now(),
@@ -453,12 +475,12 @@ class CalibrationService:
             self.engine.plumbing
         ) or candidate["previous_capacity_ml"] != syringe_capacity_ml(self.engine.root):
             raise ValueError("Configuration changed; repeat the calibration")
-        checks = [
-            r
-            for r in data["runs"]
-            if r["candidate_id"] == candidate["id"]
-        ]
-        if not checks or checks[-1]["status"] != "measured" or not checks[-1]["within_limit"]:
+        checks = [r for r in data["runs"] if r["candidate_id"] == candidate["id"]]
+        if (
+            not checks
+            or checks[-1]["status"] != "measured"
+            or not checks[-1]["within_limit"]
+        ):
             raise ValueError(
                 "A fresh verification collection must meet the chosen error limit before activation"
             )
@@ -515,8 +537,12 @@ class CalibrationService:
         if not record or record["status"] not in {"measured", "awaiting_reading"}:
             raise ValueError("Select a measured or unread completed collection")
         active = calibration_evidence(self.engine.root)
-        if run_id == active.get("verified_run") or run_id in active.get("basis_ids", []):
-            raise ValueError("This record supports the active correction and cannot be excluded")
+        if run_id == active.get("verified_run") or run_id in active.get(
+            "basis_ids", []
+        ):
+            raise ValueError(
+                "This record supports the active correction and cannot be excluded"
+            )
         candidate = data.get("candidate")
         if (
             candidate

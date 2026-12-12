@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.qt.widgets import ChoiceBox, CurrentPageTabs, number
+from ui.qt.widgets import ChoiceBox, CurrentPageTabs, integer, number
 from runze.sy01b import SY01B_MAX_DYNAMIC_SPEED_RPM
 
 
@@ -291,12 +291,19 @@ class CalibrationPage(QWidget):
             self.source.addItem(f"{port.label} · port {port.number}", port.number)
         self.source.setCurrentIndex(self.source.findData(self.w.plumbing.water.number))
         self.target = number(10, 0.1, 500, 2, " mL")
+        self.doses = integer(1, 1, 200)
+        self.doses.setToolTip(
+            "Example: collect 50 separate 0.2 mL deliveries in one 10 mL reading."
+        )
+        self.doses.valueChanged.connect(self.collection_hint)
+        self.target.valueChanged.connect(self.collection_hint)
         self.rpm = number(75, 1, SY01B_MAX_DYNAMIC_SPEED_RPM, 0, " rpm")
         self.aspiration = number(10, 1, SY01B_MAX_DYNAMIC_SPEED_RPM, 0, " rpm")
         for label, widget in (
             ("Test", self.kind),
             ("Water source", self.source),
-            ("Collection target", self.target),
+            ("Total in cylinder", self.target),
+            ("Doses per cylinder (route only)", self.doses),
             ("Dispense / handling speed", self.rpm),
             ("Aspiration speed", self.aspiration),
         ):
@@ -337,10 +344,12 @@ class CalibrationPage(QWidget):
                 self.source.findData(self.w.plumbing.water.number)
             )
         self.source.setEnabled(not syringe)
+        self.doses.setEnabled(not syringe)
         self.diagram.setText(
             "Water → selector → syringe IN → syringe OUT → measuring cylinder\nUse the OUT discharge tip. The paths stay water-filled between syringe collections."
             if syringe
             else "Water bottle → selector / syringe motion → mixing-vessel delivery tube → measuring cylinder\nCollect at the mixing-vessel inlet instead of in the vessel. Keep the original route tubing. The normal air chase is included."
+            + f"\n{self.doses.value()} separate deliveries of {self.target.value() / self.doses.value():.5g} mL. One cylinder reading estimates mean dose, not dose-to-dose scatter."
         )
 
     def reading_panel(self, layout, key):
@@ -490,14 +499,16 @@ class CalibrationPage(QWidget):
         candidate = self.data.get("candidate")
         if candidate:
             checks = [
-                r
-                for r in self.data["runs"]
-                if r["candidate_id"] == candidate["id"]
+                r for r in self.data["runs"] if r["candidate_id"] == candidate["id"]
             ]
             self.activate_button.setEnabled(
                 not busy
                 and not candidate.get("activated_at")
-                and bool(checks and checks[-1]["status"] == "measured" and checks[-1]["within_limit"])
+                and bool(
+                    checks
+                    and checks[-1]["status"] == "measured"
+                    and checks[-1]["within_limit"]
+                )
                 and self.pending_reading() is None
             )
         else:
@@ -564,6 +575,10 @@ class CalibrationPage(QWidget):
                 if r["kind"] == "syringe"
                 else f"Port {r['source_port']} → vessel"
             )
+            if r.get("dose_count", 1) > 1:
+                label += f" · {r['dose_count']} doses"
+                if "mean_dose_ml" in r:
+                    label += f" · mean {r['mean_dose_ml']:.5g} mL"
             if index >= len(data["runs"]):
                 label = "Imported · " + label
             rows.append(
@@ -575,7 +590,8 @@ class CalibrationPage(QWidget):
                     ("Within limit" if r["within_limit"] else "Outside limit")
                     if "within_limit" in r
                     else "—",
-                    "Active verification" if r["id"] == data.get("active_evidence", {}).get("verified_run")
+                    "Active verification"
+                    if r["id"] == data.get("active_evidence", {}).get("verified_run")
                     else r["status"].replace("_", " ").capitalize(),
                 )
             )
@@ -708,13 +724,16 @@ class CalibrationPage(QWidget):
         tip = (
             "syringe OUT" if prepared["kind"] == "syringe" else "mixing-vessel delivery"
         )
+        doses = 1 if prepared["kind"] == "syringe" else self.doses.value()
         if self.confirm(
             "Collect water",
-            f"Place the empty cylinder directly under the {tip} tip. Keep the tip above the collected water and preserve its height.\n\nCollect {self.target.value():g} mL automatically?",
+            f"Place the empty cylinder directly under the {tip} tip. Keep the tip above the collected water and preserve its height.\n\nCollect {doses} × {self.target.value() / doses:.5g} mL ({self.target.value():g} mL total) automatically?",
         ):
             self.command(
                 "calibration_run",
-                dict(requested_ml=self.target.value(), confirmed=True),
+                dict(
+                    requested_ml=self.target.value(), confirmed=True, dose_count=doses
+                ),
             )
 
     def record(self, key, *, virtual=False):
@@ -722,13 +741,26 @@ class CalibrationPage(QWidget):
         if not pending or bool(pending["verification"]) != (key == "verification"):
             raise ValueError("Run a collection in this step first")
         initial, final = getattr(self, key + "_readings")
-        if final.value() <= initial.value():
-            raise ValueError("Enter a fresh final cylinder reading above the initial level.")
-        previous = next((r for r in reversed(self.data["runs"]) if r["status"] == "measured"), None)
-        if (not virtual and previous and previous["initial_ml"] == initial.value()
-                and previous["final_ml"] == final.value() and not self.confirm(
-                    "Identical reading", "These readings match the previous collection. Confirm you measured the new collection independently."
-                )):
+        if final.value() < initial.value():
+            raise ValueError("Final reading must be at least the initial level.")
+        if final.value() == initial.value() and not self.confirm(
+            "Confirm zero delivery",
+            "Record this collection as a measured failure with no water delivered?",
+        ):
+            return
+        previous = next(
+            (r for r in reversed(self.data["runs"]) if r["status"] == "measured"), None
+        )
+        if (
+            not virtual
+            and previous
+            and previous["initial_ml"] == initial.value()
+            and previous["final_ml"] == final.value()
+            and not self.confirm(
+                "Identical reading",
+                "These readings match the previous collection. Confirm you measured the new collection independently.",
+            )
+        ):
             return
         self.command(
             "calibration_record",

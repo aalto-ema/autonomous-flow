@@ -181,10 +181,22 @@ def build_setup(w):
         sim.addWidget(
             w.button("Load water-only example", lambda: w.simulation_example())
         )
-        sim.addWidget(w.button("Arm interrupted measurement", lambda: w.call(
-            "engine", "configure_simulation", {"speed": pace.currentData(), "fail_next_measurement": True}
-        )))
-        sim.addWidget(w.button("Load synthetic optimization example", lambda: w.simulation_example(control=True)))
+        sim.addWidget(
+            w.button(
+                "Arm interrupted measurement",
+                lambda: w.call(
+                    "engine",
+                    "configure_simulation",
+                    {"speed": pace.currentData(), "fail_next_measurement": True},
+                ),
+            )
+        )
+        sim.addWidget(
+            w.button(
+                "Load synthetic optimization example",
+                lambda: w.simulation_example(control=True),
+            )
+        )
         sim.addStretch()
     layout.addWidget(w.button("Continue to experiments", lambda: w.go(2), control=True))
 

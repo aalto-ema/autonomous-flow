@@ -214,8 +214,11 @@ class ExperimentEngine:
     def _provenance(self):
         from config.instrument_profile import calibration_evidence
 
-        return dict(simulation=self.simulation, calibration=calibration_evidence(self.root),
-                    minimum_stroke_ml=self.minimum_stroke_ml)
+        return dict(
+            simulation=self.simulation,
+            calibration=calibration_evidence(self.root),
+            minimum_stroke_ml=self.minimum_stroke_ml,
+        )
 
     def _simulation_solution(self):
         prepared = self.experiment.prepared_mixture
@@ -228,7 +231,13 @@ class ExperimentEngine:
             if c.substance_id != water_id
         ]
 
-    def configure_simulation(self, *, speed="realistic", fail_next_transfer=False, fail_next_measurement=False):
+    def configure_simulation(
+        self,
+        *,
+        speed="realistic",
+        fail_next_transfer=False,
+        fail_next_measurement=False,
+    ):
         if not self.simulation:
             raise ValueError("Simulation controls cannot change real instruments.")
         pacing = {
@@ -244,7 +253,9 @@ class ExperimentEngine:
 
         os.environ["AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S"] = str(pacing[speed][0])
         os.environ["AUTONOMOUS_FLOW_SIMULATION_POINT_DELAY_S"] = str(pacing[speed][1])
-        os.environ["AUTONOMOUS_FLOW_NOMINAL_TIMING"] = "1" if speed == "nominal" else "0"
+        os.environ["AUTONOMOUS_FLOW_NOMINAL_TIMING"] = (
+            "1" if speed == "nominal" else "0"
+        )
         self.simulation_speed = speed
         pace_file = self.root / "simulation-pacing.json"
         temporary = pace_file.with_suffix(".tmp")
@@ -310,9 +321,11 @@ class ExperimentEngine:
             )
         self.experiment.replace_source_configuration(
             entries=tuple(
-                SourceConfigurationEntry(p.number, p.key, stock, True, control_substance_id=substance)
-                if control and p == nonwater[0] else
-                SourceConfigurationEntry(p.number, p.key, None, p.key == "water")
+                SourceConfigurationEntry(
+                    p.number, p.key, stock, True, control_substance_id=substance
+                )
+                if control and p == nonwater[0]
+                else SourceConfigurationEntry(p.number, p.key, None, p.key == "water")
                 for p in self.plumbing.liquid_sources
             ),
             expected_revision=current.revision,
@@ -340,9 +353,9 @@ class ExperimentEngine:
         )
 
     def calibration_run(
-        self, *, requested_ml=10.0, verification=False, confirmed=False
+        self, *, requested_ml=10.0, verification=False, confirmed=False, dose_count=1
     ):
-        return self._calibration.run(requested_ml, verification, confirmed)
+        return self._calibration.run(requested_ml, verification, confirmed, dose_count)
 
     def calibration_record(self, *, run_id, initial_ml, final_ml):
         return self._calibration.record(run_id, initial_ml, final_ml)
@@ -466,14 +479,24 @@ class ExperimentEngine:
             self._events = self._events[-500:]
         logger.info("%s: %s", kind, message)
         if kind in {"abort", "failed", "pause", "stage"} or (
-            kind == "completed" and ("recover" in str(message) or "wash" in str(message))
+            kind == "completed"
+            and ("recover" in str(message) or "wash" in str(message))
         ):
             from datetime import UTC, datetime
 
             try:
-                entry = dict(time=datetime.now(UTC).isoformat(), kind=kind, message=str(message),
-                             mixture_id=self.experiment.snapshot.mixture_id)
-                with self._event_lock, (self.root / "workflow-events.jsonl").open("a", encoding="utf-8") as log:
+                entry = dict(
+                    time=datetime.now(UTC).isoformat(),
+                    kind=kind,
+                    message=str(message),
+                    mixture_id=self.experiment.snapshot.mixture_id,
+                )
+                with (
+                    self._event_lock,
+                    (self.root / "workflow-events.jsonl").open(
+                        "a", encoding="utf-8"
+                    ) as log,
+                ):
                     log.write(json.dumps(entry) + "\n")
             except Exception:
                 logger.warning("Could not save workflow event", exc_info=True)
@@ -550,7 +573,9 @@ class ExperimentEngine:
             if still_current is not None and not still_current():
                 raise RuntimeError("Command cancelled by a subsequent pause or stop")
             if not self._admission.acquire(blocking=False):
-                raise RuntimeError("Another operation is running; pause or stop it first")
+                raise RuntimeError(
+                    "Another operation is running; pause or stop it first"
+                )
             self._abort.clear()
             self._pause.clear()
             self._campaign_stop.clear()
@@ -579,10 +604,17 @@ class ExperimentEngine:
                 raise RuntimeError(
                     "Inspect and complete recovery before starting another experiment"
                 )
-            if name in {"run_queue", "resume_manual_play", "discard_manual_play", "start_manual_play"}:
+            if name in {
+                "run_queue",
+                "resume_manual_play",
+                "discard_manual_play",
+                "start_manual_play",
+            }:
                 campaign = self.campaign_status()
                 if campaign and campaign["status"] in {"paused", "running"}:
-                    raise RuntimeError("Use Autonomous to resume or stop the active campaign first")
+                    raise RuntimeError(
+                        "Use Autonomous to resume or stop the active campaign first"
+                    )
             if target == "experiment" and name == "wash_all_lines":
                 campaign = self.campaign_status()
                 if campaign and campaign["status"] not in {
@@ -774,7 +806,9 @@ class ExperimentEngine:
 
         return run(self, spec, resume=resume, finish_current=finish_current)
 
-    def run_queue(self, *, plans=None, resume=False, _preserve_signals=False, waste_space_ml=None):
+    def run_queue(
+        self, *, plans=None, resume=False, _preserve_signals=False, waste_space_ml=None
+    ):
         if self._abort.is_set():
             raise RuntimeError("Queue cancelled before starting")
         if resume:
@@ -789,7 +823,9 @@ class ExperimentEngine:
             if waste_space_ml is not None:
                 required = self.preflight(plans=plans)["waste_ml"]
                 if not waste_space_ml >= required:
-                    raise ValueError(f"Reserve {required:.2f} mL plus margin in waste before starting")
+                    raise ValueError(
+                        f"Reserve {required:.2f} mL plus margin in waste before starting"
+                    )
             self.experiment.start_manual_play(plans=plans)
         while not self._abort.is_set():
             if self._pause.is_set():

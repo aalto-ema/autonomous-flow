@@ -208,8 +208,13 @@ def _serve(root, simulate, ready=None):
                                 "Command cancelled by a subsequent pause or stop"
                             )
                         result = engine.invoke(
-                            target, name, args, kwargs,
-                            still_current=(lambda: epoch == generation) if mutation else None,
+                            target,
+                            name,
+                            args,
+                            kwargs,
+                            still_current=(lambda: epoch == generation)
+                            if mutation
+                            else None,
                         )
                         response = ("result", result)
                         closing = target == "engine" and name == "close"

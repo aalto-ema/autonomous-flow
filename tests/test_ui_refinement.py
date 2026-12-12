@@ -154,9 +154,18 @@ class SimulationRefinementTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "over waste"):
                     engine.invoke("experiment", "wash_all_lines", kwargs=args)
                 self.assertFalse(engine.runze._syringe.trace)
-                engine.invoke("experiment", "wash_all_lines", kwargs={**args, "all_tips_over_waste": True})
+                engine.invoke(
+                    "experiment",
+                    "wash_all_lines",
+                    kwargs={**args, "all_tips_over_waste": True},
+                )
                 self.assertTrue(engine.runze._syringe.trace)
-                self.assertTrue(all(s.status == "air_filled" for s in engine.experiment.snapshot.priming))
+                self.assertTrue(
+                    all(
+                        s.status == "air_filled"
+                        for s in engine.experiment.snapshot.priming
+                    )
+                )
             finally:
                 engine.close()
 
@@ -370,10 +379,13 @@ class InterfaceRefinementTests(unittest.TestCase):
                 window.undo_queue()
                 self.assertEqual(window.queue.rowCount(), 1)
                 config = window.configuration
-                window.configuration = replace(config, entries=tuple(
-                    replace(e, locked_fraction=0.25) if e.selector_port == 1 else e
-                    for e in config.entries
-                ))
+                window.configuration = replace(
+                    config,
+                    entries=tuple(
+                        replace(e, locked_fraction=0.25) if e.selector_port == 1 else e
+                        for e in config.entries
+                    ),
+                )
                 window.update_queue_columns()
                 self.assertIn("25.0% fixed", window.queue.item(0, 0).text())
                 self.assertNotIn("water only", window.queue.item(0, 0).text())

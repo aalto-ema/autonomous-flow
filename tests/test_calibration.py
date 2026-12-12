@@ -97,7 +97,11 @@ class CalibrationTests(unittest.TestCase):
         self.proposal()
         run = self.collect(verification=True)["runs"][-1]
         self.call("activate")
-        self.call("save", equipment=dict(capacity_ml=25, division_ml=0.1, tolerance_percent=4), notes="")
+        self.call(
+            "save",
+            equipment=dict(capacity_ml=25, division_ml=0.1, tolerance_percent=4),
+            notes="",
+        )
         with self.assertRaisesRegex(ValueError, "active correction"):
             self.call("exclude", run_id=run["id"])
 
@@ -125,6 +129,24 @@ class CalibrationTests(unittest.TestCase):
         self.assertTrue(data["restore_required"])
         with self.assertRaisesRegex(ValueError, "recovery"):
             self.call("run", confirmed=True)
+
+    def test_route_collection_rounds_each_small_dose_independently(self):
+        self.prepare(kind="route", source_port=6)
+        pump = self.engine.runze
+        with patch.object(
+            pump,
+            "transfer_liquid_to_route_with_common_line_strokes",
+            wraps=pump.transfer_liquid_to_route_with_common_line_strokes,
+        ) as move:
+            run = self.call("run", requested_ml=10, dose_count=17, confirmed=True)[
+                "runs"
+            ][-1]
+        self.assertEqual(move.call_count, 17)
+        self.assertEqual(run["steps"], 17 * round(12000 / 17))
+        reading = self.call("record", run_id=run["id"], initial_ml=0, final_ml=9.7)[
+            "runs"
+        ][-1]
+        self.assertAlmostEqual(reading["mean_dose_ml"], 9.7 / 17)
 
     def test_route_check_cannot_be_used_as_syringe_calibration(self):
         self.prepare(kind="route", source_port=6)

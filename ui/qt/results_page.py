@@ -182,6 +182,8 @@ def build_results(w):
     drawer.hide()
     detail_toggle.toggled.connect(drawer.setVisible)
     w.metric_rows = []
-    w.result_table.selectionModel().selectionChanged.connect(w.results_selection_changed)
+    w.result_table.selectionModel().selectionChanged.connect(
+        w.results_selection_changed
+    )
     w.result_model.modelReset.connect(w.results_selection_changed)
     w.refresh_results()

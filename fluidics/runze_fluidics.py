@@ -305,7 +305,10 @@ def cell_wash_volume_ml(plumbing: RunzePlumbingConfig) -> float:
     cell = plumbing.flow_cell
     if not cell or not cell.destination_route_dead_volume_ml:
         raise ValueError("Configure the flow-cell loading route before washing")
-    downstream = plumbing.flow_cell_full_route_dead_volume_ml - plumbing.common_line_dead_volume_ml
+    downstream = (
+        plumbing.flow_cell_full_route_dead_volume_ml
+        - plumbing.common_line_dead_volume_ml
+    )
     if downstream + 1e-9 < cell.destination_route_dead_volume_ml:
         raise ValueError(
             "Check Setup → Calibration. The complete route must include the common "
@@ -2444,13 +2447,26 @@ class RunzeFluidics:
         """All liquid intakes and the vessel tube must be over external waste."""
         destinations = self._plumbing.destinations
         plans = self._build_route_plans(destinations=destinations, extra_volume_ml=0.0)
-        batches = self._build_route_batches(tuple(
-            (port, label, cell_wash_volume_ml(self._plumbing) if port.destination_kind == "flow_cell" else volume)
-            for port, label, volume in plans
-        ))
+        batches = self._build_route_batches(
+            tuple(
+                (
+                    port,
+                    label,
+                    cell_wash_volume_ml(self._plumbing)
+                    if port.destination_kind == "flow_cell"
+                    else volume,
+                )
+                for port, label, volume in plans
+            )
+        )
         self._condition_common_line_from_source(source=self._plumbing.air, rpm=rpm)
-        self._run_route_batches(source=self._plumbing.air, batches=batches, rpm=rpm,
-                                operation="air-purge", suffix="all destinations to waste")
+        self._run_route_batches(
+            source=self._plumbing.air,
+            batches=batches,
+            rpm=rpm,
+            operation="air-purge",
+            suffix="all destinations to waste",
+        )
         self.air_empty_source_lines(source_ports=source_ports, rpm=rpm)
 
     def air_empty_source_lines(
@@ -2521,10 +2537,16 @@ class RunzeFluidics:
 
         water = self._plumbing.water
         air = self._plumbing.air
+
         def clearing_routes(extra):
             return tuple(
-                (port, label, cell_wash_volume_ml(self._plumbing) + extra
-                 if port.destination_kind == "flow_cell" else volume)
+                (
+                    port,
+                    label,
+                    cell_wash_volume_ml(self._plumbing) + extra
+                    if port.destination_kind == "flow_cell"
+                    else volume,
+                )
                 for port, label, volume in self._build_route_plans(
                     destinations=destinations, extra_volume_ml=extra
                 )

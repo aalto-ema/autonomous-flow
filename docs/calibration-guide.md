@@ -74,3 +74,9 @@ Workspace files are `calibration.json` (readings and workflow), `calibration-his
 ## Validation performed
 
 Automated tests cover collection, correction, passing and failed verification, interrupted movement, persistence failure, reload, tube configuration, stock-assignment preservation, file import and the Qt workflow at 1024×720. The real-device path calls the existing Runze sequencer, status checks, stop handling and recovery checkpoints. These software tests do not replace the first physical water calibration on the assembled instrument.
+
+### Checking small doses
+
+Choose **Bottle → mixing vessel** in the collection step. For a 0.2 mL working dose, set **Total in cylinder** to 10 mL and **Doses per cylinder** to 50. Use water and the same tubing and speeds used for delivery. Prepare the line first, then collect all 50 doses into a single cylinder. Each transfer has its own motor-step rounding and air chase. Enter one initial and final reading for the whole collection. Use a cylinder with at least 10% spare capacity and at least 20 readable divisions over the collected volume.
+
+The reported mean dose is total measured volume divided by the number of transfers. This tests average delivery along the route. It cannot resolve variation between individual doses or identify the cause of an error. Repeat the whole collection independently. Route checks never change the syringe correction.

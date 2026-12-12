@@ -55,15 +55,21 @@ class EngineTests(unittest.TestCase):
 
     def test_preflight_has_no_motion_and_catches_late_cleanup_error(self):
         from dataclasses import replace
+
         plan = self.plans()[0]
         budget = self.engine.preflight(plans=(plan, plan))
         self.assertGreater(budget["draws"]["water"], 2 * plan.total_mixture_volume_ml)
         self.assertGreater(budget["seconds"], 2)
-        bad = replace(plan, cleanup_settings=replace(plan.cleanup_settings, mixing_rinse_volume_ml=10))
+        bad = replace(
+            plan,
+            cleanup_settings=replace(plan.cleanup_settings, mixing_rinse_volume_ml=10),
+        )
         with self.assertRaisesRegex(ValueError, "mixing vessel rinse"):
             self.engine.invoke("engine", "run_queue", kwargs={"plans": (plan, bad)})
         with self.assertRaisesRegex(ValueError, "waste"):
-            self.engine.invoke("engine", "run_queue", kwargs={"plans": (plan,), "waste_space_ml": 0.1})
+            self.engine.invoke(
+                "engine", "run_queue", kwargs={"plans": (plan,), "waste_space_ml": 0.1}
+            )
         self.assertFalse(self.engine.runze._syringe.trace)
 
     def test_queue_completes_without_ui_or_sdk(self):
@@ -75,6 +81,7 @@ class EngineTests(unittest.TestCase):
         runs = self.engine.repository.list_saved_experiment_runs()
         self.assertEqual(len(runs), 2)
         from ui.qt.history import provenance
+
         info = provenance(self.engine.root, [(runs[0], runs[0].measurements[0])])[0]
         self.assertIn("plumbing", info["mixture"])
         self.assertIn("resolved_plan", info["measurement"])

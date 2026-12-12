@@ -642,7 +642,9 @@ class RunzeController:
     def _air_empty_all_routes(self, *, source_ports, rpm):
         return self._run_sequence_operation(
             operation="air-emptying all routes to external waste",
-            action=lambda fluidics: fluidics.air_empty_all_routes(source_ports=source_ports, rpm=rpm),
+            action=lambda fluidics: fluidics.air_empty_all_routes(
+                source_ports=source_ports, rpm=rpm
+            ),
             emergency_stopped_message="Air purge interrupted",
         )
 

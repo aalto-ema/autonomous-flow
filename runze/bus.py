@@ -82,8 +82,11 @@ class RunzeBus:
                 # A high-level stroke can include valve travel and status
                 # polling before the actual plunger write. Recheck under
                 # the serial lock. Status reads and forced stop remain available.
-                if (self.before_motion and len(command) == 8 and
-                        command[2] in {0x42, 0x43, 0x44, 0x45, 0x4C, 0x4E, 0x67}):
+                if (
+                    self.before_motion
+                    and len(command) == 8
+                    and command[2] in {0x42, 0x43, 0x44, 0x45, 0x4C, 0x4E, 0x67}
+                ):
                     self.before_motion()
                 self._serial.reset_input_buffer()
                 self._reply_uncertain = True

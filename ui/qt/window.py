@@ -230,7 +230,9 @@ class MainWindow(QMainWindow):
             )
         ):
             self.navigation.item(row).setIcon(icon(symbol))
-        self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.navigation.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         self.navigation.setAccessibleName("Workspace navigation")
         self.navigation.setFixedWidth(
             max(164, self.navigation.sizeHintForColumn(0) + 24)
@@ -557,7 +559,12 @@ class MainWindow(QMainWindow):
                 example,
                 "Load a water-only example, review it and watch the same protocol used by the instruments. Generated data stays in this simulation workspace.",
             )
-            example.addWidget(self.button("Try a synthetic BO campaign", lambda: self.simulation_example(control=True)))
+            example.addWidget(
+                self.button(
+                    "Try a synthetic BO campaign",
+                    lambda: self.simulation_example(control=True),
+                )
+            )
             example.addWidget(
                 self.button(
                     "Load simulation example",
@@ -738,10 +745,14 @@ class MainWindow(QMainWindow):
             self.campaign_page.load_setup()
             for row, variable in enumerate(self.campaign_page.variables):
                 if variable[0] == "potential_v":
-                    cast(QCheckBox, self.campaign_page.bounds.cellWidget(row, 0)).setChecked(True)
+                    cast(
+                        QCheckBox, self.campaign_page.bounds.cellWidget(row, 0)
+                    ).setChecked(True)
             self.campaign_page.sections.setCurrentIndex(0)
             self.go(8)
-            self.message.setText("Synthetic CA control loaded. Expected maximum near 60% stock at 0.45 V.")
+            self.message.setText(
+                "Synthetic CA control loaded. Expected maximum near 60% stock at 0.45 V."
+            )
         elif changed_revision and previous_sources != self.recipe_sources():
             self.message.setText(
                 "Sources changed. Check every recipe before running. "
@@ -1151,7 +1162,9 @@ class MainWindow(QMainWindow):
         self.free_waste.setMaximumWidth(130)
         self.free_waste.setSpecialValueText("Unchecked")
         self.free_waste.setAccessibleName("Free waste capacity in millilitres")
-        self.free_waste.setToolTip("Optional. Measure remaining usable space after reserving a safety margin.")
+        self.free_waste.setToolTip(
+            "Optional. Measure remaining usable space after reserving a safety margin."
+        )
         row.addWidget(self.free_waste)
         self.start = self.button(
             "Start reviewed queue", lambda: self.start_queue(False), primary=True
@@ -1256,13 +1269,16 @@ class MainWindow(QMainWindow):
                     parts = [
                         f"{self.assigned_stock_name(e)} {e.locked_fraction:.1%} fixed"
                         for e in self.configuration.entries
-                        if e.enabled and e.source_config_key != "water"
+                        if e.enabled
+                        and e.source_config_key != "water"
                         and e.locked_fraction is not None
                     ]
                     for col, entry in enumerate(self.variable_stocks, 1):
                         widget = self.queue.cellWidget(r, col)
                         if isinstance(widget, QDoubleSpinBox):
-                            parts.append(f"{self.assigned_stock_name(entry)} {widget.value():.1%}")
+                            parts.append(
+                                f"{self.assigned_stock_name(entry)} {widget.value():.1%}"
+                            )
                     if parts and total < 1:
                         parts.append(f"Water {1 - total:.1%}")
                     composition = ", ".join(parts) or "water only"
@@ -1448,7 +1464,9 @@ class MainWindow(QMainWindow):
     def undo_queue(self):
         removed = getattr(self, "removed_recipe", None)
         if removed and self.removed_sources != self.recipe_sources():
-            self.message.setText("Cannot undo this removal. Stock assignments or fixed fractions changed.")
+            self.message.setText(
+                "Cannot undo this removal. Stock assignments or fixed fractions changed."
+            )
             return
         if removed and len(removed[1]) == len(self.variable_stocks):
             self.append_recipe(*removed)
@@ -1496,12 +1514,17 @@ class MainWindow(QMainWindow):
                     "experiment",
                     "acknowledge_experiment_recovery",
                     callback=lambda _: self.call(
-                        "engine", "prepare_simulation_example", {"control": control}, callback=ready
+                        "engine",
+                        "prepare_simulation_example",
+                        {"control": control},
+                        callback=ready,
                     ),
                 )
             return
 
-        self.call("engine", "prepare_simulation_example", {"control": control}, callback=ready)
+        self.call(
+            "engine", "prepare_simulation_example", {"control": control}, callback=ready
+        )
 
     def append_recipe(self, name, values, conditions=None):
         self.add_queue()
@@ -1725,7 +1748,11 @@ class MainWindow(QMainWindow):
         self.run(
             "command-preflight",
             lambda: self.client.engine.preflight(plans=plans),
-            lambda budget: self.show_plan(plans, budget) if revision == self.draft_revision else None,
+            lambda budget: (
+                self.show_plan(plans, budget)
+                if revision == self.draft_revision
+                else None
+            ),
         )
 
     def show_plan(self, plans, budget=None):
@@ -1757,9 +1784,15 @@ class MainWindow(QMainWindow):
             ]
         )
         self.preview_model.replace(rows)
-        for view, count, limit in ((self.preview, len(rows), 7), (self.review_methods, len(plans), 4)):
-            view.setFixedHeight(view.horizontalHeader().sizeHint().height()
-                                + view.verticalHeader().defaultSectionSize() * min(count, limit) + 22)
+        for view, count, limit in (
+            (self.preview, len(rows), 7),
+            (self.review_methods, len(plans), 4),
+        ):
+            view.setFixedHeight(
+                view.horizontalHeader().sizeHint().height()
+                + view.verticalHeader().defaultSectionSize() * min(count, limit)
+                + 22
+            )
         self.preview.resizeColumnsToContents()
         for col in (4, 5, 6):
             self.preview.setColumnHidden(col, True)
@@ -1767,13 +1800,23 @@ class MainWindow(QMainWindow):
             f"{len(plans)} experiment(s), {sum(p.total_mixture_volume_ml for p in plans):.3f} mL requested mixture total. Commanded volumes are nominal step conversions; delivery requires physical calibration. Priming and cleanup use additional liquid."
         )
         if budget:
-            names = {s.source_config_key: self.assigned_stock_name(s) for s in plans[0].sources}
-            sources = " · ".join(f"{names.get(k, k)} {v:.2f} mL" for k, v in budget["draws"].items())
-            calibration = budget["calibration"].get("verified_at", "Nominal syringe, no verification recorded")
-            notice = (f"Inspect unknown source lines on ports {budget['unknown']} before priming."
-                      if budget["unknown"] else "Stroke and route checks passed.")
+            names = {
+                s.source_config_key: self.assigned_stock_name(s)
+                for s in plans[0].sources
+            }
+            sources = " · ".join(
+                f"{names.get(k, k)} {v:.2f} mL" for k, v in budget["draws"].items()
+            )
+            calibration = budget["calibration"].get(
+                "verified_at", "Nominal syringe, no verification recorded"
+            )
+            notice = (
+                f"Inspect unknown source lines on ports {budget['unknown']} before priming."
+                if budget["unknown"]
+                else "Stroke and route checks passed."
+            )
             self.plan_summary.setText(
-                f"{len(plans)} experiment{'s' if len(plans) != 1 else ''} · {budget['moves']} moves · {budget['seconds']/60:.1f} min nominal, excluding valve and communication delays\n"
+                f"{len(plans)} experiment{'s' if len(plans) != 1 else ''} · {budget['moves']} moves · {budget['seconds'] / 60:.1f} min nominal, excluding valve and communication delays\n"
                 f"Estimated draw including priming and rinses · {sources}\n"
                 f"Allow at least {budget['waste_ml']:.2f} mL waste capacity plus margin. "
                 f"Peak syringe fill {budget['peak_ml']:.3f} / {budget['capacity_ml']:.3f} mL.\n"
@@ -1785,9 +1828,14 @@ class MainWindow(QMainWindow):
         self.update_buttons()
 
     def start_queue(self, resume):
-        kwargs = {"resume": True} if resume else {
-            "plans": self.plans, "waste_space_ml": self.free_waste.value() or None
-        }
+        kwargs = (
+            {"resume": True}
+            if resume
+            else {
+                "plans": self.plans,
+                "waste_space_ml": self.free_waste.value() or None,
+            }
+        )
         self.go(3)
         self.call(
             "engine",
@@ -1825,8 +1873,15 @@ class MainWindow(QMainWindow):
         self.live_split.addWidget(self.apparatus)
         self.live_split.addWidget(chart)
         self.live_split.setChildrenCollapsible(False)
-        self.live_split.setOrientation(Qt.Orientation.Horizontal if self.width() >= 1340 else Qt.Orientation.Vertical)
-        for title, panel in (("Apparatus", self.apparatus), ("Measurement curve", chart)):
+        self.live_split.setOrientation(
+            Qt.Orientation.Horizontal
+            if self.width() >= 1340
+            else Qt.Orientation.Vertical
+        )
+        for title, panel in (
+            ("Apparatus", self.apparatus),
+            ("Measurement curve", chart),
+        ):
             toggle = QCheckBox(title)
             toggle.setChecked(True)
             toggle.toggled.connect(panel.setVisible)
@@ -1967,8 +2022,10 @@ class MainWindow(QMainWindow):
     def show_results(self, runs):
         self.next_page.setEnabled(len(runs) > 50)
         self.prev_page.setEnabled(self.result_offset > 0)
-        previous = {self.result_for_index(i)[1].measurement_id
-                    for i in self.result_table.selectionModel().selectedRows()}
+        previous = {
+            self.result_for_index(i)[1].measurement_id
+            for i in self.result_table.selectionModel().selectedRows()
+        }
         self.result_records = [(run, m) for run in runs[:50] for m in run.measurements]
         from ui.qt.history import result_label
 
@@ -1987,9 +2044,24 @@ class MainWindow(QMainWindow):
         )
 
         if self.result_records:
-            row = next((i for i, (_, m) in enumerate(self.result_records) if m.measurement_id in previous),
-                       next((i for i, (_, m) in enumerate(self.result_records) if m.status == "completed"), 0))
-            self.result_table.selectRow(self.results_filter.mapFromSource(self.result_model.index(row, 2)).row())
+            row = next(
+                (
+                    i
+                    for i, (_, m) in enumerate(self.result_records)
+                    if m.measurement_id in previous
+                ),
+                next(
+                    (
+                        i
+                        for i, (_, m) in enumerate(self.result_records)
+                        if m.status == "completed"
+                    ),
+                    0,
+                ),
+            )
+            self.result_table.selectRow(
+                self.results_filter.mapFromSource(self.result_model.index(row, 2)).row()
+            )
 
     @staticmethod
     def display_date(value):
@@ -2300,10 +2372,15 @@ class MainWindow(QMainWindow):
                     out.writestr("data.csv", stream.getvalue())
                     from ui.qt.history import provenance
 
-                    selected = [self.result_for_index(i) for i in self.result_table.selectionModel().selectedRows()]
+                    selected = [
+                        self.result_for_index(i)
+                        for i in self.result_table.selectionModel().selectedRows()
+                    ]
                     if metric_view:
                         ids = {row[2] for row in self.metric_rows}
-                        selected = [(r, m) for r, m in selected if m.measurement_id in ids]
+                        selected = [
+                            (r, m) for r, m in selected if m.measurement_id in ids
+                        ]
                     metadata["experiments"] = provenance(self.client.root, selected)
                     metadata["simulation"] = self.client.info["simulation"]
                     metadata["volume_provenance"] = (
@@ -2464,7 +2541,9 @@ class MainWindow(QMainWindow):
             "After a stop, complete any required recovery inspection. The pump washes the mixing vessel, cell, waste routes and every stock line, then waits for you to move the water inlet.",
         )
         wash.addWidget(self.button("Wash all lines to waste…", self.wash_all_lines))
-        wash.addWidget(self.button("Air purge only to external waste…", self.purge_only))
+        wash.addWidget(
+            self.button("Air purge only to external waste…", self.purge_only)
+        )
         self.purge_button = self.button(
             "Continue with air purge…", self.confirm_air_purge
         )
@@ -2535,18 +2614,30 @@ class MainWindow(QMainWindow):
 
     def purge_only(self):
         rpm = self.handling.value()
-        if QMessageBox.question(
-            self, "Confirm air purge without washing",
-            f"Air only at {rpm} RPM. Inspect the stopped devices and empty the syringe. "
-            "Remove ALL stock, water and mixing-vessel tube ends from their containers and secure them above external waste. "
-            "Route cell effluent and pump outlets to waste. Verify every route permits air, pressure and the selected speed. "
-            "Residue may remain. Start only after these checks?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        ) == QMessageBox.StandardButton.Yes:
-            self.call("experiment", "wash_all_lines", {
-                "rpm": rpm, "water_primed": False, "air_only": True, "all_tips_over_waste": True,
-            }, callback=lambda _: self.reload_sources())
+        if (
+            QMessageBox.question(
+                self,
+                "Confirm air purge without washing",
+                f"Air only at {rpm} RPM. Inspect the stopped devices and empty the syringe. "
+                "Remove ALL stock, water and mixing-vessel tube ends from their containers and secure them above external waste. "
+                "Route cell effluent and pump outlets to waste. Verify every route permits air, pressure and the selected speed. "
+                "Residue may remain. Start only after these checks?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            self.call(
+                "experiment",
+                "wash_all_lines",
+                {
+                    "rpm": rpm,
+                    "water_primed": False,
+                    "air_only": True,
+                    "all_tips_over_waste": True,
+                },
+                callback=lambda _: self.reload_sources(),
+            )
 
     def wash_all_lines(self):
         ports = (
@@ -2926,7 +3017,8 @@ class MainWindow(QMainWindow):
         elif s.busy or e.manual_play_state == "paused":
             page, action, hint = (
                 (8, "Review paused campaign", "Resume or finish the campaign.")
-                if self.campaign_page.state and self.campaign_page.state["status"] == "paused"
+                if self.campaign_page.state
+                and self.campaign_page.state["status"] == "paused"
                 else (2, "Review paused queue", "Resume the queue when ready.")
                 if e.manual_play_state == "paused"
                 else (
@@ -2950,7 +3042,9 @@ class MainWindow(QMainWindow):
         self.next_page_index = page
         self.continue_button.setText(action)
         self.next_step.setText(hint)
-        self.recovery_group.setVisible(e.workflow_phase == "recovery_required" or not s.busy)
+        self.recovery_group.setVisible(
+            e.workflow_phase == "recovery_required" or not s.busy
+        )
         self.recovery_note.setText(
             f"{e.workflow_phase.replace('_', ' ').capitalize()} · Line maintenance {e.line_maintenance_phase.replace('_', ' ')}. "
             + (e.error_message or s.error or "")
@@ -3079,8 +3173,12 @@ class MainWindow(QMainWindow):
         )
         campaign = self.campaign_page.state
         paused_bo = bool(campaign and campaign["status"] == "paused")
-        self.resume.setEnabled(not s.busy and e.manual_play_state == "paused" and not paused_bo)
-        self.discard.setEnabled(not s.busy and e.manual_play_state == "paused" and not paused_bo)
+        self.resume.setEnabled(
+            not s.busy and e.manual_play_state == "paused" and not paused_bo
+        )
+        self.discard.setEnabled(
+            not s.busy and e.manual_play_state == "paused" and not paused_bo
+        )
         self.plan_button.setEnabled(
             e.manual_play_state == "inactive"
             and not s.busy
@@ -3115,7 +3213,11 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "live_split"):
-            self.live_split.setOrientation(Qt.Orientation.Horizontal if self.width() >= 1340 else Qt.Orientation.Vertical)
+            self.live_split.setOrientation(
+                Qt.Orientation.Horizontal
+                if self.width() >= 1340
+                else Qt.Orientation.Vertical
+            )
         if hasattr(self, "protocol_columns"):
             self.protocol_columns.setDirection(
                 QBoxLayout.Direction.TopToBottom

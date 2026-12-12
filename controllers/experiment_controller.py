@@ -891,15 +891,23 @@ class ExperimentController:
                 self._workflow_phase = "sources_recovered"
             self._finish_physical_success(last_operation="source recovery completed")
 
-    def wash_all_lines(self, *, water_primed: bool, rpm: int | None = None,
-                       air_only: bool = False, all_tips_over_waste: bool = False):
+    def wash_all_lines(
+        self,
+        *,
+        water_primed: bool,
+        rpm: int | None = None,
+        air_only: bool = False,
+        all_tips_over_waste: bool = False,
+    ):
         """Wash every configured liquid path to waste before the final air purge."""
         if not isinstance(water_primed, bool):
             raise ValueError(
                 "Confirm the inspected water line condition before washing."
             )
         if air_only and all_tips_over_waste is not True:
-            raise ValueError("Confirm all intakes and the mixing vessel tube are over waste")
+            raise ValueError(
+                "Confirm all intakes and the mixing vessel tube are over waste"
+            )
         if self.snapshot.workflow_phase == "recovery_required":
             raise ValueError("Complete recovery inspection before line maintenance")
         from fluidics.runze_fluidics import cell_wash_volume_ml
@@ -942,24 +950,38 @@ class ExperimentController:
             p.number for p in self._plumbing.liquid_sources if p != self._plumbing.water
         )
         if air_only:
-            self._acquire_operation(state="line_maintenance", operation="air purge to waste")
+            self._acquire_operation(
+                state="line_maintenance", operation="air purge to waste"
+            )
             try:
                 self._mark_operation_started("air purge to waste")
                 self.runze_controller._air_empty_all_routes(source_ports=ports, rpm=rpm)
                 with self._state_lock:
                     for source in self._plumbing.liquid_sources:
-                        self._set_line_state_locked(source.number, "air_filled", reason="Air purge to waste completed")
+                        self._set_line_state_locked(
+                            source.number,
+                            "air_filled",
+                            reason="Air purge to waste completed",
+                        )
                     self._pending_line_maintenance = None
                     self._line_maintenance_phase = self._workflow_phase = "complete"
             except BaseException as error:
                 with self._state_lock:
                     for source in self._plumbing.liquid_sources:
-                        self._set_line_state_locked(source.number, "unknown", reason="Air purge interrupted")
+                        self._set_line_state_locked(
+                            source.number, "unknown", reason="Air purge interrupted"
+                        )
                 self._finish_with_error(error)
                 raise
             self._finish_physical_success(last_operation="air purge to waste completed")
             return
-        if max(cleanup.mixing_rinse_volume_ml, cleanup.flow_cell_rinse_through_volume_ml) > self.runze_controller.syringe_capacity_ml:
+        if (
+            max(
+                cleanup.mixing_rinse_volume_ml,
+                cleanup.flow_cell_rinse_through_volume_ml,
+            )
+            > self.runze_controller.syringe_capacity_ml
+        ):
             raise ValueError("Reduce wash volumes to fit the calibrated syringe")
         pending = _PendingLineMaintenance(
             source_ports=ports,
@@ -2027,10 +2049,7 @@ class ExperimentController:
         emstat_abort_requested = False
         errors: list[str] = []
 
-        if (
-            self.runze_controller.connected
-            and self.runze_controller.busy
-        ):
+        if self.runze_controller.connected and self.runze_controller.busy:
             try:
                 runze_stop_requested = self.runze_controller.emergency_stop_active()
                 if not runze_stop_requested:

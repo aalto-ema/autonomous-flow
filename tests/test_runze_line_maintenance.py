@@ -201,7 +201,12 @@ class RunzeLineMaintenanceTests(unittest.TestCase):
         )
         self.assertTrue(math.isclose(aspirations[0][1] or 0, expected_source_volume))
         self.assertEqual(aspirations[0][2:], (12, "inlet"))
-        self.assertTrue(math.isclose(aspirations[1][1] or 0, RUNZE_PLUMBING.flow_cell_full_route_dead_volume_ml + 0.05))
+        self.assertTrue(
+            math.isclose(
+                aspirations[1][1] or 0,
+                RUNZE_PLUMBING.flow_cell_full_route_dead_volume_ml + 0.05,
+            )
+        )
         self.assertEqual(aspirations[1][2:], (12, "inlet"))
         self.assertEqual(syringe.movements[-1], ("empty", None, 4, "inlet"))
 
@@ -236,9 +241,14 @@ class RunzeLineMaintenanceTests(unittest.TestCase):
         from fluidics.runze_fluidics import cell_wash_volume_ml
 
         plumbing = replace(RUNZE_PLUMBING, flow_cell_full_route_dead_volume_ml=2)
-        self.assertAlmostEqual(cell_wash_volume_ml(plumbing), 2 - plumbing.common_line_dead_volume_ml + 0.05)
+        self.assertAlmostEqual(
+            cell_wash_volume_ml(plumbing),
+            2 - plumbing.common_line_dead_volume_ml + 0.05,
+        )
         with self.assertRaisesRegex(ValueError, "complete route"):
-            cell_wash_volume_ml(replace(plumbing, flow_cell_full_route_dead_volume_ml=0.65))
+            cell_wash_volume_ml(
+                replace(plumbing, flow_cell_full_route_dead_volume_ml=0.65)
+            )
 
     def test_full_route_capacity_failure_happens_before_movement(self) -> None:
         fluidics, syringe, selector, step_names = self._fluidics(capacity_ml=0.6)
@@ -642,17 +652,23 @@ class RunzeLineMaintenanceTests(unittest.TestCase):
             ),
         )
 
-        expected_stroke_limit_ml = math.floor(
-            (
-                RUNZE_PLUMBING.common_line_dead_volume_ml
-                - RUNZE_PLUMBING.common_line_stroke_clearance_margin_ml
+        expected_stroke_limit_ml = (
+            math.floor(
+                (
+                    RUNZE_PLUMBING.common_line_dead_volume_ml
+                    - RUNZE_PLUMBING.common_line_stroke_clearance_margin_ml
+                )
+                * syringe.steps_per_ml
             )
-            * syringe.steps_per_ml
-        ) / syringe.steps_per_ml
-        self.assertTrue(all(
-            (move[1] or 0.0) <= expected_stroke_limit_ml + 1e-9
-            for move in syringe.movements if move[0] == "dispense"
-        ))
+            / syringe.steps_per_ml
+        )
+        self.assertTrue(
+            all(
+                (move[1] or 0.0) <= expected_stroke_limit_ml + 1e-9
+                for move in syringe.movements
+                if move[0] == "dispense"
+            )
+        )
 
         self.assertEqual([sequence for sequence, _ in measurements], [1, 2, 3])
         self.assertLess(measurements[0][1], measurements[1][1])
