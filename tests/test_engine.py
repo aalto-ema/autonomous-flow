@@ -300,6 +300,7 @@ class UiExitTests(unittest.TestCase):
                 self.assertTrue(client.engine.snapshot().runze_connected)
             finally:
                 client.close()
+            self.assertFalse((Path(d) / "engine-endpoint.json").exists())
 
 
 class ModeSeparationTests(unittest.TestCase):

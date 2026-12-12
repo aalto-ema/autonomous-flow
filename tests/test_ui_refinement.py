@@ -145,6 +145,21 @@ class SimulationRefinementTests(unittest.TestCase):
             finally:
                 engine.close()
 
+    def test_air_only_requires_confirmation_and_clears_all_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            engine = ExperimentEngine(Path(directory), simulate=True)
+            try:
+                engine.runze.connect()
+                args = dict(air_only=True, water_primed=False, rpm=10)
+                with self.assertRaisesRegex(ValueError, "over waste"):
+                    engine.invoke("experiment", "wash_all_lines", kwargs=args)
+                self.assertFalse(engine.runze._syringe.trace)
+                engine.invoke("experiment", "wash_all_lines", kwargs={**args, "all_tips_over_waste": True})
+                self.assertTrue(engine.runze._syringe.trace)
+                self.assertTrue(all(s.status == "air_filled" for s in engine.experiment.snapshot.priming))
+            finally:
+                engine.close()
+
     def test_whole_apparatus_wash_resumes_purge_after_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             engine = ExperimentEngine(Path(directory), simulate=True)

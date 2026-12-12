@@ -190,6 +190,8 @@ def validate(engine, spec):
         target["unit"] = "score"
     for objective in (target, target.get("secondary", {})):
         if objective.get("kind") == "ca_noise":
+            if not isinstance(method, ChronoamperometrySettings):
+                raise ValueError("Stability requires chronoamperometry")
             window = objective.get("duration_s", 2)
             interval = next(
                 (v["high"] for v in spec["variables"] if v["key"] == "interval_time_s"),

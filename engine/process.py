@@ -207,7 +207,10 @@ def _serve(root, simulate, ready=None):
                             raise RuntimeError(
                                 "Command cancelled by a subsequent pause or stop"
                             )
-                        result = engine.invoke(target, name, args, kwargs)
+                        result = engine.invoke(
+                            target, name, args, kwargs,
+                            still_current=(lambda: epoch == generation) if mutation else None,
+                        )
                         response = ("result", result)
                         closing = target == "engine" and name == "close"
                 except BaseException as error:
@@ -269,7 +272,8 @@ def _serve(root, simulate, ready=None):
             finally:
                 reads.shutdown(wait=False, cancel_futures=True)
                 status_reads.shutdown(wait=False, cancel_futures=True)
-                engine.request_pause()
+                if not shutdown.is_set():
+                    engine.request_pause()
                 with send_lock:
                     connection.close()
                 lease.release()
@@ -516,6 +520,18 @@ class EngineClient:
         self.detach()
         if self._process:
             self._process.join(5)
+        else:
+            # Reattached clients have no subprocess handle. Wait for this
+            # owner to finish database writes and remove its endpoint.
+            endpoint = self.root / "engine-endpoint.json"
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    if json.loads(endpoint.read_text()).get("pid") != self.info["pid"]:
+                        break
+                except (OSError, ValueError):
+                    break
+                time.sleep(0.02)
 
 
 if __name__ == "__main__":

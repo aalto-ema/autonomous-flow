@@ -55,3 +55,11 @@ workspace-mode.json
 calibration.json
 calibration.tmp
 calibration-history/
+
+# Local workflow evidence and campaign archives
+workflow-events.jsonl
+campaign.json
+campaign.tmp
+campaigns/
+instrument-profile.json
+instrument-profile.tmp

@@ -233,7 +233,7 @@ class MainWindow(QMainWindow):
         self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.navigation.setAccessibleName("Workspace navigation")
         self.navigation.setFixedWidth(
-            max(128, self.navigation.sizeHintForColumn(0) + 18)
+            max(164, self.navigation.sizeHintForColumn(0) + 24)
         )
         split.addWidget(self.navigation)
         self.pages = QStackedWidget()
@@ -1970,13 +1970,14 @@ class MainWindow(QMainWindow):
         previous = {self.result_for_index(i)[1].measurement_id
                     for i in self.result_table.selectionModel().selectedRows()}
         self.result_records = [(run, m) for run in runs[:50] for m in run.measurements]
+        from ui.qt.history import result_label
+
         self.result_model.replace(
             [
                 [
                     run.mixture_id,
                     m.measurement_id,
-                    (m.measurement_name or m.measurement_type.replace("_", " "))
-                    + " · " + self.display_date(m.created_at),
+                    result_label(run, m, self.display_date(m.created_at)),
                     m.measurement_type,
                     m.status,
                     self.display_date(m.created_at),
@@ -2463,6 +2464,7 @@ class MainWindow(QMainWindow):
             "After a stop, complete any required recovery inspection. The pump washes the mixing vessel, cell, waste routes and every stock line, then waits for you to move the water inlet.",
         )
         wash.addWidget(self.button("Wash all lines to waste…", self.wash_all_lines))
+        wash.addWidget(self.button("Air purge only to external waste…", self.purge_only))
         self.purge_button = self.button(
             "Continue with air purge…", self.confirm_air_purge
         )
@@ -2501,7 +2503,7 @@ class MainWindow(QMainWindow):
                 button.setEnabled(False)
                 self.maintenance_prerequisites.append((button, prerequisite))
         recovery = self.group("After an interruption", layout)
-        self.recovery_group = recovery.parentWidget()
+        self.recovery_group = cast(QWidget, recovery.parentWidget())
         layout.insertWidget(2, self.recovery_group)
         self.note(
             recovery,
@@ -2530,6 +2532,21 @@ class MainWindow(QMainWindow):
             )
         recovery.addWidget(self.button("Re-prime sources", self.reprime_sources))
         layout.addStretch()
+
+    def purge_only(self):
+        rpm = self.handling.value()
+        if QMessageBox.question(
+            self, "Confirm air purge without washing",
+            f"Air only at {rpm} RPM. Inspect the stopped devices and empty the syringe. "
+            "Remove ALL stock, water and mixing-vessel tube ends from their containers and secure them above external waste. "
+            "Route cell effluent and pump outlets to waste. Verify every route permits air, pressure and the selected speed. "
+            "Residue may remain. Start only after these checks?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        ) == QMessageBox.StandardButton.Yes:
+            self.call("experiment", "wash_all_lines", {
+                "rpm": rpm, "water_primed": False, "air_only": True, "all_tips_over_waste": True,
+            }, callback=lambda _: self.reload_sources())
 
     def wash_all_lines(self):
         ports = (

@@ -251,6 +251,10 @@ class ExperimentEngine:
         temporary.write_text(json.dumps({"speed": speed}))
         temporary.replace(pace_file)
         if fail_next_measurement:
+            from adapters.simulated import SimulatedEmStat
+
+            if not isinstance(self.instrument, SimulatedEmStat):
+                raise ValueError("Simulated measurement instrument unavailable")
             self.instrument.fail_next_measurement = True
         if fail_next_transfer:
             if not self.runze.connected:
@@ -516,7 +520,7 @@ class ExperimentEngine:
             self.protocol_tracker.snapshot(),
         )
 
-    def invoke(self, target, name, args=(), kwargs=None):
+    def invoke(self, target, name, args=(), kwargs=None, *, still_current=None):
         if target not in self.targets or name.startswith("_"):
             raise ValueError("Unknown command")
         obj = self.targets[target]
@@ -534,6 +538,7 @@ class ExperimentEngine:
             "prime_required_sources",
             "start_manual_play",
             "configure_plumbing",
+            "wash_all_lines",
             "replace_source_configuration",
         } and self._calibration._load().get("restore_required"):
             raise ValueError(
@@ -542,6 +547,8 @@ class ExperimentEngine:
         # Reset only on admission, never inside a nested queue or after
         # publishing 'started'. A stop covers every stage of this command.
         with self._signal_lock:
+            if still_current is not None and not still_current():
+                raise RuntimeError("Command cancelled by a subsequent pause or stop")
             if not self._admission.acquire(blocking=False):
                 raise RuntimeError("Another operation is running; pause or stop it first")
             self._abort.clear()
@@ -572,6 +579,10 @@ class ExperimentEngine:
                 raise RuntimeError(
                     "Inspect and complete recovery before starting another experiment"
                 )
+            if name in {"run_queue", "resume_manual_play", "discard_manual_play", "start_manual_play"}:
+                campaign = self.campaign_status()
+                if campaign and campaign["status"] in {"paused", "running"}:
+                    raise RuntimeError("Use Autonomous to resume or stop the active campaign first")
             if target == "experiment" and name == "wash_all_lines":
                 campaign = self.campaign_status()
                 if campaign and campaign["status"] not in {
@@ -733,6 +744,7 @@ class ExperimentEngine:
                 from engine.campaign import load, save
 
                 state = load(self)
+                self.experiment.discard_manual_play()
                 if state and state["status"] not in {"completed", "failed", "stopped"}:
                     state["status"] = "stopped"
                     state["message"] = (
@@ -795,6 +807,8 @@ class ExperimentEngine:
                 f"Experiment {self.experiment.snapshot.manual_play_plan_index}: {stage}",
             )
             try:
+                if self._abort.is_set():
+                    break
                 if stage == "prime":
                     self.experiment.prime_required_sources(rpm=plan.handling_rpm)
                 elif stage == "prepare":

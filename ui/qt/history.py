@@ -276,3 +276,24 @@ def browse(w):
         ),
         show,
     )
+
+
+def result_label(run, measurement, date):
+    raw = run.mixture_context.get("resolved_plan")
+    name = measurement.measurement_name or measurement.measurement_type.replace("_", " ")
+    if not raw:
+        return f"{name} · {date}"
+    try:
+        plan = _experiment_plan_from_payload(raw)
+    except (ValueError, KeyError, TypeError):
+        return f"{name} · {date}"
+    recipe = ", ".join(
+        f"{s.control_substance_label or s.source_config_key} {s.fraction:.1%}"
+        for s in plan.sources if s.source_stock_id is not None
+    ) or "Water"
+    method = summary(plan.measurement_settings)
+    if name.startswith("BO "):
+        name = f"{method} · {recipe}\n{name}"
+    elif method not in name:
+        name += f" · {method} · {recipe}"
+    return f"{name} · {date}"

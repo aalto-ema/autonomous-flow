@@ -2440,6 +2440,19 @@ class RunzeFluidics:
             suffix="line maintenance",
         )
 
+    def air_empty_all_routes(self, *, source_ports: Collection[int], rpm: int):
+        """All liquid intakes and the vessel tube must be over external waste."""
+        destinations = self._plumbing.destinations
+        plans = self._build_route_plans(destinations=destinations, extra_volume_ml=0.0)
+        batches = self._build_route_batches(tuple(
+            (port, label, cell_wash_volume_ml(self._plumbing) if port.destination_kind == "flow_cell" else volume)
+            for port, label, volume in plans
+        ))
+        self._condition_common_line_from_source(source=self._plumbing.air, rpm=rpm)
+        self._run_route_batches(source=self._plumbing.air, batches=batches, rpm=rpm,
+                                operation="air-purge", suffix="all destinations to waste")
+        self.air_empty_source_lines(source_ports=source_ports, rpm=rpm)
+
     def air_empty_source_lines(
         self, *, source_ports: Collection[int], rpm: int
     ) -> None:

@@ -67,6 +67,23 @@ class ReviewRegressions(unittest.TestCase):
             finally:
                 client.close()
 
+    def test_stop_prevents_late_plunger_write_but_permits_forced_stop(self):
+        from runze.protocol import build_common_command
+        from controllers.runze_controller import RunzeController, OperationStoppedError
+
+        with patch("runze.bus.serial.Serial") as port, patch("runze.bus.time.sleep"):
+            bus = RunzeBus("simulation")
+            controller = RunzeController()
+            bus.before_motion = controller._check_cancelled
+            controller.command_cancelled.set()
+            with self.assertRaises(OperationStoppedError):
+                bus.send_command(build_common_command(1, 0x4E))
+            port.return_value.write.assert_not_called()
+            port.return_value.read.return_value = b""
+            with self.assertRaises(RunzeCommunicationError):
+                bus.send_command(build_common_command(1, 0x49))
+            port.return_value.write.assert_called_once()
+
     def test_serial_short_reply_is_drained(self):
         with patch("runze.bus.serial.Serial") as port, patch("runze.bus.time.sleep"):
             port.return_value.read.return_value = b"abc"

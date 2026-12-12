@@ -205,6 +205,7 @@ class RunzeController:
                 raise RuntimeError("Runze devices are already connected")
 
             bus = RunzeBus(port=port, trace=trace)
+            bus.before_motion = self._check_cancelled
 
             try:
                 syringe = SY01B(
@@ -636,6 +637,13 @@ class RunzeController:
             emergency_stopped_message=(
                 "Runze source-line air emptying was stopped by emergency stop"
             ),
+        )
+
+    def _air_empty_all_routes(self, *, source_ports, rpm):
+        return self._run_sequence_operation(
+            operation="air-emptying all routes to external waste",
+            action=lambda fluidics: fluidics.air_empty_all_routes(source_ports=source_ports, rpm=rpm),
+            emergency_stopped_message="Air purge interrupted",
         )
 
     def _wash_all_lines(self, *, source_ports, rpm, cleanup, water_primed):
