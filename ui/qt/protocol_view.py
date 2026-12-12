@@ -33,6 +33,7 @@ class ProtocolView(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.heading = QLabel("Actual protocol steps" if live else "Protocol overview")
         self.heading.setStyleSheet("font-size:17px;font-weight:600;")
+        self.heading.setWordWrap(True)
         layout.addWidget(self.heading)
         row = QHBoxLayout()
         layout.addLayout(row)

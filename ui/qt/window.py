@@ -109,6 +109,7 @@ class MainWindow(QMainWindow):
         "Maintenance",
         "Manual controls",
         "Help",
+        "Autonomous",
     ]
 
     def __init__(self, client):
@@ -210,7 +211,7 @@ class MainWindow(QMainWindow):
         outer.addWidget(split, 1)
         self.navigation = QListWidget()
         self.navigation.setObjectName("navigation")
-        for page in (0, 2, 3, 4, 1, 5, 6, 7):
+        for page in (0, 2, 8, 3, 4, 1, 5, 6, 7):
             self.navigation.addItem(self.page_names[page])
             self.navigation.item(self.navigation.count() - 1).setData(
                 Qt.ItemDataRole.UserRole, page
@@ -219,6 +220,7 @@ class MainWindow(QMainWindow):
             (
                 "complete",
                 "prepare",
+                "condition",
                 "measure",
                 "flow",
                 "select",
@@ -228,6 +230,7 @@ class MainWindow(QMainWindow):
             )
         ):
             self.navigation.item(row).setIcon(icon(symbol))
+        self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.navigation.setAccessibleName("Workspace navigation")
         self.navigation.setFixedWidth(
             max(128, self.navigation.sizeHintForColumn(0) + 18)
@@ -733,7 +736,11 @@ class MainWindow(QMainWindow):
             cast(QDoubleSpinBox, self.queue.cellWidget(0, 1)).setValue(0.6)
             self.method.inputs[0]["potential_v"].setValue(0.45)
             self.campaign_page.load_setup()
-            self.experiment_tabs.setCurrentWidget(self.campaign_page)
+            for row, variable in enumerate(self.campaign_page.variables):
+                if variable[0] == "potential_v":
+                    cast(QCheckBox, self.campaign_page.bounds.cellWidget(row, 0)).setChecked(True)
+            self.campaign_page.sections.setCurrentIndex(0)
+            self.go(8)
             self.message.setText("Synthetic CA control loaded. Expected maximum near 60% stock at 0.45 V.")
         elif changed_revision and previous_sources != self.recipe_sources():
             self.message.setText(
@@ -1097,7 +1104,8 @@ class MainWindow(QMainWindow):
         from ui.qt.campaign_page import CampaignPage
 
         self.campaign_page = CampaignPage(self)
-        self.experiment_tabs.addTab(self.campaign_page, "4  Autonomous campaign")
+        self.layouts[8].addWidget(self.campaign_page, 1)
+        toolbar.addWidget(self.button("Autonomous →", lambda: self.go(8), control=True))
 
         self.proposal_count = 0
         self.fraction_note = self.note(group, "")
@@ -1118,10 +1126,9 @@ class MainWindow(QMainWindow):
         self.review_methods, self.review_methods_model = table(
             ["Experiment", "Electrochemical conditions"]
         )
-        self.review_methods.setMinimumHeight(110)
-        self.review_methods.setMaximumHeight(180)
+        self.review_methods.setFixedHeight(68)
         layout.addWidget(self.review_methods)
-        self.preview.setMinimumHeight(120)
+        self.preview.setFixedHeight(104)
         self.note(
             layout,
             "Recipe target is the volume calculated from your recipe. Pump setting is that target rounded to whole syringe motor steps. Neither is a measured delivered volume; tubing, calibration and bubbles affect actual delivery.",
@@ -1141,6 +1148,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(row)
         row.addWidget(QLabel("Free waste space"))
         self.free_waste = number(0, 0, 100000, 1, " mL")
+        self.free_waste.setMaximumWidth(130)
         self.free_waste.setSpecialValueText("Unchecked")
         self.free_waste.setAccessibleName("Free waste capacity in millilitres")
         self.free_waste.setToolTip("Optional. Measure remaining usable space after reserving a safety margin.")
@@ -1749,6 +1757,9 @@ class MainWindow(QMainWindow):
             ]
         )
         self.preview_model.replace(rows)
+        for view, count, limit in ((self.preview, len(rows), 7), (self.review_methods, len(plans), 4)):
+            view.setFixedHeight(view.horizontalHeader().sizeHint().height()
+                                + view.verticalHeader().defaultSectionSize() * min(count, limit) + 22)
         self.preview.resizeColumnsToContents()
         for col in (4, 5, 6):
             self.preview.setColumnHidden(col, True)
@@ -1762,7 +1773,7 @@ class MainWindow(QMainWindow):
             notice = (f"Inspect unknown source lines on ports {budget['unknown']} before priming."
                       if budget["unknown"] else "Stroke and route checks passed.")
             self.plan_summary.setText(
-                f"{len(plans)} experiments · {budget['moves']} moves · {budget['seconds']/60:.1f} min nominal, excluding valve and communication delays\n"
+                f"{len(plans)} experiment{'s' if len(plans) != 1 else ''} · {budget['moves']} moves · {budget['seconds']/60:.1f} min nominal, excluding valve and communication delays\n"
                 f"Estimated draw including priming and rinses · {sources}\n"
                 f"Allow at least {budget['waste_ml']:.2f} mL waste capacity plus margin. "
                 f"Peak syringe fill {budget['peak_ml']:.3f} / {budget['capacity_ml']:.3f} mL.\n"
@@ -1802,10 +1813,26 @@ class MainWindow(QMainWindow):
 
         tabs = CurrentPageTabs()
         layout.addWidget(tabs, 1)
-        tabs.addTab(self.apparatus, "Live apparatus")
+        dashboard = QWidget()
+        dashboard_layout = QVBoxLayout(dashboard)
+        choices = QHBoxLayout()
+        dashboard_layout.addLayout(choices)
+        self.live_split = QSplitter()
+        dashboard_layout.addWidget(self.live_split, 1)
         chart = QWidget()
         chart_layout = QVBoxLayout(chart)
-        tabs.addTab(chart, "Measurement curve")
+        chart.setMinimumWidth(350)
+        self.live_split.addWidget(self.apparatus)
+        self.live_split.addWidget(chart)
+        self.live_split.setChildrenCollapsible(False)
+        self.live_split.setOrientation(Qt.Orientation.Horizontal if self.width() >= 1340 else Qt.Orientation.Vertical)
+        for title, panel in (("Apparatus", self.apparatus), ("Measurement curve", chart)):
+            toggle = QCheckBox(title)
+            toggle.setChecked(True)
+            toggle.toggled.connect(panel.setVisible)
+            choices.addWidget(toggle)
+        choices.addStretch()
+        tabs.addTab(dashboard, "Live experiment")
         self.protocol_live = ProtocolView(live=True)
         tabs.addTab(self.protocol_live, "Protocol history")
         log = QWidget()
@@ -1940,13 +1967,16 @@ class MainWindow(QMainWindow):
     def show_results(self, runs):
         self.next_page.setEnabled(len(runs) > 50)
         self.prev_page.setEnabled(self.result_offset > 0)
+        previous = {self.result_for_index(i)[1].measurement_id
+                    for i in self.result_table.selectionModel().selectedRows()}
         self.result_records = [(run, m) for run in runs[:50] for m in run.measurements]
         self.result_model.replace(
             [
                 [
                     run.mixture_id,
                     m.measurement_id,
-                    m.measurement_name or "",
+                    (m.measurement_name or m.measurement_type.replace("_", " "))
+                    + " · " + self.display_date(m.created_at),
                     m.measurement_type,
                     m.status,
                     self.display_date(m.created_at),
@@ -1954,6 +1984,11 @@ class MainWindow(QMainWindow):
                 for run, m in self.result_records
             ]
         )
+
+        if self.result_records:
+            row = next((i for i, (_, m) in enumerate(self.result_records) if m.measurement_id in previous),
+                       next((i for i, (_, m) in enumerate(self.result_records) if m.status == "completed"), 0))
+            self.result_table.selectRow(self.results_filter.mapFromSource(self.result_model.index(row, 2)).row())
 
     @staticmethod
     def display_date(value):
@@ -2449,7 +2484,9 @@ class MainWindow(QMainWindow):
             if prerequisite:
                 button.setEnabled(False)
                 self.maintenance_prerequisites.append((button, prerequisite))
-        recovery = self.group("Interruption and troubleshooting", layout)
+        recovery = self.group("After an interruption", layout)
+        self.recovery_group = recovery.parentWidget()
+        layout.insertWidget(2, self.recovery_group)
         self.note(
             recovery,
             "Reconnection does not confirm the physical state. Inspect syringe, routing, bottles, vessel and cell before acknowledging recovery. A software restart cannot guarantee that the measurement device has stopped.",
@@ -2855,7 +2892,9 @@ class MainWindow(QMainWindow):
             )
         elif s.busy or e.manual_play_state == "paused":
             page, action, hint = (
-                (2, "Review paused queue", "Resume the queue when ready.")
+                (8, "Review paused campaign", "Resume or finish the campaign.")
+                if self.campaign_page.state and self.campaign_page.state["status"] == "paused"
+                else (2, "Review paused queue", "Resume the queue when ready.")
                 if e.manual_play_state == "paused"
                 else (
                     3,
@@ -2878,8 +2917,9 @@ class MainWindow(QMainWindow):
         self.next_page_index = page
         self.continue_button.setText(action)
         self.next_step.setText(hint)
+        self.recovery_group.setVisible(e.workflow_phase == "recovery_required" or not s.busy)
         self.recovery_note.setText(
-            f"Workflow: {e.workflow_phase}. Source maintenance: {e.line_maintenance_phase}. "
+            f"{e.workflow_phase.replace('_', ' ').capitalize()} · Line maintenance {e.line_maintenance_phase.replace('_', ' ')}. "
             + (e.error_message or s.error or "")
         )
         self.live_status.setText(
@@ -2907,8 +2947,11 @@ class MainWindow(QMainWindow):
                 f"{e.manual_play_plan_index - 1} of {e.manual_play_plan_count} experiments completed"
             )
 
+            stage = e.manual_play_next_stage or "complete"
+            if e.manual_play_state == "inactive" and e.manual_play_next_stage:
+                stage = "Ready to " + stage
             self.status.setText(
-                f"Experiment {e.manual_play_plan_index} of {e.manual_play_plan_count} · {e.manual_play_next_stage}"
+                f"Experiment {e.manual_play_plan_index} of {e.manual_play_plan_count} · {stage}"
             )
         import time
 
@@ -2999,9 +3042,12 @@ class MainWindow(QMainWindow):
             and s.runze_connected
             and s.emstat_connected
             and e.workflow_phase != "recovery_required"
+            and e.manual_play_state == "inactive"
         )
-        self.resume.setEnabled(not s.busy and e.manual_play_state == "paused")
-        self.discard.setEnabled(not s.busy and e.manual_play_state == "paused")
+        campaign = self.campaign_page.state
+        paused_bo = bool(campaign and campaign["status"] == "paused")
+        self.resume.setEnabled(not s.busy and e.manual_play_state == "paused" and not paused_bo)
+        self.discard.setEnabled(not s.busy and e.manual_play_state == "paused" and not paused_bo)
         self.plan_button.setEnabled(
             e.manual_play_state == "inactive"
             and not s.busy
@@ -3035,6 +3081,8 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if hasattr(self, "live_split"):
+            self.live_split.setOrientation(Qt.Orientation.Horizontal if self.width() >= 1340 else Qt.Orientation.Vertical)
         if hasattr(self, "protocol_columns"):
             self.protocol_columns.setDirection(
                 QBoxLayout.Direction.TopToBottom

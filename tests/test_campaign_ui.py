@@ -71,7 +71,7 @@ class CampaignUITests(unittest.TestCase):
                 self.wait(lambda: bool(w.plans))
                 self.assertEqual(w.plans[0].measurement_settings, first)
                 self.assertEqual(w.plans[2].measurement_settings.potential_v, 0.8)
-                w.experiment_tabs.setCurrentIndex(3)
+                w.go(8)
                 page = w.campaign_page
                 page.load_setup()
                 potential = w.method.inputs[0]["potential_v"]
@@ -101,6 +101,8 @@ class CampaignUITests(unittest.TestCase):
                 )
                 self.assertEqual(page.state["status"], "completed", w.message.text())
                 self.assertEqual(len(page.state["records"]), 2)
+                self.assertTrue(page.axis_y.isHidden())
+                self.assertFalse(page.actions_by_name["Pause"].isEnabled())
                 self.wait(lambda: len(page.canvas.figure.axes) == 3)
                 self.wait(lambda: bool(page.trace_axes.lines))
                 self.assertEqual(page.trace_axes.get_xlabel(), "Time (s)")

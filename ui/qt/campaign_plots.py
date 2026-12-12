@@ -83,6 +83,10 @@ def render_maps(canvas, result):
         canvas.draw_idle()
         return
     n = np.arange(1, len(y) + 1)
+    if np.ptp(y) < max(1e-9, abs(y.mean()) * 1e-6):
+        pad = max(1e-6, abs(y.mean()) * 0.05)
+        history.set_ylim(y.mean() - pad, y.mean() + pad)
+        history.ticklabel_format(axis="y", useOffset=False)
     history.plot(n, y, "o-", label="Observed")
     history.plot(n, np.maximum.accumulate(y), label="Best")
     history.axvline(
@@ -116,6 +120,7 @@ def render_maps(canvas, result):
                 xx = item["xx"] * av.get("display_scale", 1)
                 ax.plot(xx, z)
                 if ax is axes[row, 1]:
+                    ax.scatter(x[:, a] * av.get("display_scale", 1), y, s=14)
                     ax.fill_between(
                         xx,
                         item["mean"] - 2 * item["std"],

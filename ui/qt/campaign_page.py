@@ -78,6 +78,7 @@ class CampaignPage(QWidget):
         self.bounds.setHorizontalHeaderLabels(
             ["Vary", "Condition", "Fixed / current", "Lower limit", "Upper limit"]
         )
+        self.bounds.cellClicked.connect(self.toggle_variable)
         self.bounds.setShowGrid(False)
         self.bounds.verticalHeader().hide()
         self.bounds.verticalHeader().setDefaultSectionSize(34)
@@ -167,6 +168,7 @@ class CampaignPage(QWidget):
         self.update_ca_fields()
         actions = QHBoxLayout()
         outer.insertLayout(1, actions)
+        self.actions_by_name = {}
         for label, action in [
             ("Start new campaign", self.start),
             ("Resume campaign", self.resume),
@@ -176,6 +178,8 @@ class CampaignPage(QWidget):
         ]:
             button = QPushButton(label)
             button.clicked.connect(action)
+            self.actions_by_name[label] = button
+            button.setEnabled(False)
             actions.addWidget(button)
         maintenance = QPushButton("Maintenance")
         recovery = QMenu(maintenance)
@@ -225,7 +229,7 @@ class CampaignPage(QWidget):
         )
         trace.addWidget(self.trace_canvas)
         map_controls.addWidget(QLabel("Map controls"))
-        controls = QFormLayout()
+        controls = self.map_form = QFormLayout()
         controls.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
         )
@@ -249,6 +253,7 @@ class CampaignPage(QWidget):
         pin.clicked.connect(self.pin_pair)
         clear = QPushButton("Clear pinned pairs")
         clear.clicked.connect(self.clear_pairs)
+        self.pair_buttons = (pin, clear)
         pairs.addWidget(pin)
         pairs.addWidget(clear)
         pairs.addStretch()
@@ -276,6 +281,12 @@ class CampaignPage(QWidget):
         self.timer.timeout.connect(self.poll)
         self.timer.start()
         self.poll()
+
+    def toggle_variable(self, row, column):
+        if column == 1:
+            check = self.bounds.cellWidget(row, 0)
+            if isinstance(check, QCheckBox):
+                check.toggle()
 
     def load_setup(self):
         try:
@@ -340,6 +351,8 @@ class CampaignPage(QWidget):
                 variables
             ):
                 check = QCheckBox()
+                check.setAccessibleName("Vary " + label)
+                check.setToolTip("Vary " + label + " within the limits")
                 check.setChecked(
                     is_fraction or not self.w.variable_stocks and key == "potential_v"
                 )
@@ -353,6 +366,10 @@ class CampaignPage(QWidget):
                         100 if is_fraction else 100000,
                         4,
                     )
+                    field.setAccessibleName(label + (" lower limit" if col == 3 else " upper limit"))
+                    field.setStyleSheet("QDoubleSpinBox:disabled {background:transparent; color:#8494a6; border-color:transparent}")
+                    field.setEnabled(check.isChecked())
+                    check.toggled.connect(field.setEnabled)
                     self.bounds.setCellWidget(row, col, field)
                 for col in (1, 2):
                     cast(QTableWidgetItem, self.bounds.item(row, col)).setFlags(
@@ -368,6 +385,7 @@ class CampaignPage(QWidget):
             self.update_ca_fields()
             self.target_potential.setEnabled(not ca)
             self.branch.setEnabled(not ca)
+            self.update_actions()
         except Exception as exc:
             self.status.setText(str(exc))
 
@@ -518,10 +536,25 @@ class CampaignPage(QWidget):
             self.show_state,
         )
 
+    def update_actions(self):
+        status = self.state["status"] if self.state else None
+        busy = bool(self.w.snapshot and self.w.snapshot.busy or "command-run_campaign" in self.w.pending)
+        live = busy and status == "running"
+        enabled = {
+            "Start new campaign": self.base is not None and not busy and status not in {"paused", "running"},
+            "Resume campaign": not busy and status in {"paused", "running", "failed", "stopped"},
+            "Pause": live and not self.finishing,
+            "Finish current and stop": live or status == "paused",
+            "Stop immediately": live or status == "paused" or "command-run_campaign" in self.w.pending,
+        }
+        for name, button in self.actions_by_name.items():
+            button.setEnabled(enabled[name])
+
     def show_state(self, state):
+        self.state = state
+        self.update_actions()
         if not state:
             return
-        self.state = state
         current = state.get("active")
         detail = ""
         if current:
@@ -559,6 +592,12 @@ class CampaignPage(QWidget):
                         box.addItem(var["label"], var["key"])
                     box.blockSignals(False)
                 self.axis_y.setCurrentIndex(min(1, self.axis_y.count() - 1))
+                count = self.axis_x.count()
+                self.map_form.setRowVisible(self.axis_y, count > 1)
+                self.map_form.setRowVisible(self.reference, count > 2)
+                for button in self.pair_buttons:
+                    button.setVisible(count > 2)
+                self.pair_note.setVisible(count > 2)
             self.draw()
 
     def live_visible(self):
@@ -650,6 +689,8 @@ class CampaignPage(QWidget):
             + ". Choose X/Y to view another pair; clear pins to start over."
         )
         self.map_note.setText(
+            "One variable · Shading shows two model standard deviations around the predicted response."
+            if self.axis_x.count() == 1 else
             "Conditional model slices. Held values are shown beside each pair. Dots project observations with potentially different held values. Uncertainty is model standard deviation, not measurement error."
         )
 
