@@ -405,7 +405,7 @@ class CalibrationPage(QWidget):
         box = self.page("5 · Review")
         self.summary = self.note(box, "No calibration measurements yet.")
         self.results = self.table(
-            box, ["Test", "Target mL", "Measured mL", "Error", "Outcome"]
+            box, ["Test", "Target mL", "Measured mL", "Error", "Outcome", "Status"]
         )
         row = QHBoxLayout()
         box.addLayout(row)
@@ -492,12 +492,12 @@ class CalibrationPage(QWidget):
             checks = [
                 r
                 for r in self.data["runs"]
-                if r["candidate_id"] == candidate["id"] and r["status"] == "measured"
+                if r["candidate_id"] == candidate["id"]
             ]
             self.activate_button.setEnabled(
                 not busy
                 and not candidate.get("activated_at")
-                and bool(checks and checks[-1]["within_limit"])
+                and bool(checks and checks[-1]["status"] == "measured" and checks[-1]["within_limit"])
                 and self.pending_reading() is None
             )
         else:
@@ -574,11 +574,20 @@ class CalibrationPage(QWidget):
                     f"{r['error_percent']:+.2f}%" if "error_percent" in r else "—",
                     ("Within limit" if r["within_limit"] else "Outside limit")
                     if "within_limit" in r
-                    else r["status"].replace("_", " "),
+                    else "—",
+                    "Active verification" if r["id"] == data.get("active_evidence", {}).get("verified_run")
+                    else r["status"].replace("_", " ").capitalize(),
                 )
             )
         self.rows(self.results, rows)
         pending = self.pending_reading()
+        if pending and pending["id"] != getattr(self, "_reading_id", None):
+            self._reading_id = pending["id"]
+            for key in ("baseline", "verification"):
+                initial, final = getattr(self, key + "_readings")
+                initial.setValue(0)
+                final.setValue(0)
+                final.setSpecialValueText("Enter reading")
         for key in ("baseline", "verification"):
             label = getattr(self, key + "_pending")
             matches = pending and bool(pending["verification"]) == (
@@ -708,11 +717,19 @@ class CalibrationPage(QWidget):
                 dict(requested_ml=self.target.value(), confirmed=True),
             )
 
-    def record(self, key):
+    def record(self, key, *, virtual=False):
         pending = self.pending_reading()
         if not pending or bool(pending["verification"]) != (key == "verification"):
             raise ValueError("Run a collection in this step first")
         initial, final = getattr(self, key + "_readings")
+        if final.value() <= initial.value():
+            raise ValueError("Enter a fresh final cylinder reading above the initial level.")
+        previous = next((r for r in reversed(self.data["runs"]) if r["status"] == "measured"), None)
+        if (not virtual and previous and previous["initial_ml"] == initial.value()
+                and previous["final_ml"] == final.value() and not self.confirm(
+                    "Identical reading", "These readings match the previous collection. Confirm you measured the new collection independently."
+                )):
+            return
         self.command(
             "calibration_record",
             dict(
@@ -727,7 +744,7 @@ class CalibrationPage(QWidget):
         initial, final = getattr(self, key + "_readings")
         initial.setValue(0)
         final.setValue(pending["simulated_reading_ml"])
-        self.record(key)
+        self.record(key, virtual=True)
 
     def propose_verify(self):
         if self.confirm(

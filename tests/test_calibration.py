@@ -93,6 +93,24 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(self.engine.runze.syringe_capacity_ml, 5)
         self.assertFalse((Path(self.folder.name) / "instrument-profile.json").exists())
 
+    def test_active_evidence_survives_tolerance_change(self):
+        self.proposal()
+        run = self.collect(verification=True)["runs"][-1]
+        self.call("activate")
+        self.call("save", equipment=dict(capacity_ml=25, division_ml=0.1, tolerance_percent=4), notes="")
+        with self.assertRaisesRegex(ValueError, "active correction"):
+            self.call("exclude", run_id=run["id"])
+
+    def test_interrupted_repeat_supersedes_a_pass(self):
+        self.proposal()
+        self.collect(verification=True)
+        self.engine.runze._syringe.fail_next = True
+        with self.assertRaises(RuntimeError):
+            self.call("run", confirmed=True, verification=True)
+        self.engine.invoke("engine", "reset_stopped_simulation")
+        with self.assertRaisesRegex(ValueError, "fresh verification"):
+            self.call("activate")
+
     def test_interruption_restores_scale_and_requires_physical_recovery(self):
         self.proposal()
         self.engine.runze._syringe.fail_next = True

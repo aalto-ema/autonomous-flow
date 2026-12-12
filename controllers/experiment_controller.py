@@ -895,6 +895,9 @@ class ExperimentController:
             raise ValueError(
                 "Confirm the inspected water line condition before washing."
             )
+        from fluidics.runze_fluidics import cell_wash_volume_ml
+
+        cell_wash_volume_ml(self._plumbing)
         self._require_no_prepared_mixture("wash all lines")
         self._require_no_pending_line_maintenance("wash all lines")
         if self.snapshot.manual_play_state != "inactive":

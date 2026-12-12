@@ -33,6 +33,13 @@ def syringe_capacity_ml(root: Path) -> float:
     return value
 
 
+def calibration_evidence(root: Path) -> dict:
+    path = root / "instrument-profile.json"
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text()).get("syringe_calibration", {})
+
+
 def save_syringe_capacity(root: Path, value: float, evidence: dict) -> None:
     if not math.isfinite(value) or not 4 <= value <= 6:
         raise ValueError(

@@ -59,6 +59,7 @@ class CalibrationDesktopTests(unittest.TestCase):
                     self.wait(
                         lambda: bool(page.pending_reading()) and not window.pending
                     )
+                    self.assertEqual(page.baseline_readings[1].value(), 0)
                     page.virtual_reading("baseline")
                     self.wait(
                         lambda: (

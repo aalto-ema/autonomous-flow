@@ -17,7 +17,7 @@ from config.calibration import (
     targets,
     tube_reading,
 )
-from config.instrument_profile import save_syringe_capacity, syringe_capacity_ml
+from config.instrument_profile import calibration_evidence, save_syringe_capacity, syringe_capacity_ml
 from config.plumbing_profile import parse_plumbing
 from runze.sy01b import SY01B_MAX_STEPS, SY01B_MAX_DYNAMIC_SPEED_RPM
 
@@ -58,6 +58,7 @@ class CalibrationService:
     def profile(self) -> dict[str, Any]:
         data = self._load()
         data["active_capacity_ml"] = syringe_capacity_ml(self.engine.root)
+        data["active_evidence"] = calibration_evidence(self.engine.root)
         data["current_hash"] = fingerprint(self.engine.plumbing)
         data["targets"] = targets(self.engine.plumbing)
         data["prepared"] = copy.deepcopy(self.prepared)
@@ -455,9 +456,9 @@ class CalibrationService:
         checks = [
             r
             for r in data["runs"]
-            if r["candidate_id"] == candidate["id"] and r["status"] == "measured"
+            if r["candidate_id"] == candidate["id"]
         ]
-        if not checks or not checks[-1]["within_limit"]:
+        if not checks or checks[-1]["status"] != "measured" or not checks[-1]["within_limit"]:
             raise ValueError(
                 "A fresh verification collection must meet the chosen error limit before activation"
             )
@@ -482,6 +483,8 @@ class CalibrationService:
                 dict(
                     candidate_id=candidate["id"],
                     verified_run=checks[-1]["id"],
+                    basis_ids=candidate["basis_ids"],
+                    plumbing_hash=candidate["settings"]["plumbing_hash"],
                     verified_at=now(),
                     simulation=self.engine.simulation,
                 ),
@@ -511,6 +514,9 @@ class CalibrationService:
         record = next((r for r in data["runs"] if r["id"] == run_id), None)
         if not record or record["status"] not in {"measured", "awaiting_reading"}:
             raise ValueError("Select a measured or unread completed collection")
+        active = calibration_evidence(self.engine.root)
+        if run_id == active.get("verified_run") or run_id in active.get("basis_ids", []):
+            raise ValueError("This record supports the active correction and cannot be excluded")
         candidate = data.get("candidate")
         if (
             candidate

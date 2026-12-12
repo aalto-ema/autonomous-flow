@@ -300,6 +300,20 @@ class RunStep(Protocol):
     ) -> None: ...
 
 
+def cell_wash_volume_ml(plumbing: RunzePlumbingConfig) -> float:
+    """Downstream displacement after separately conditioning the shared line."""
+    cell = plumbing.flow_cell
+    if not cell or not cell.destination_route_dead_volume_ml:
+        raise ValueError("Configure the flow-cell loading route before washing")
+    downstream = plumbing.flow_cell_full_route_dead_volume_ml - plumbing.common_line_dead_volume_ml
+    if downstream + 1e-9 < cell.destination_route_dead_volume_ml:
+        raise ValueError(
+            "Check Setup → Calibration. The complete route must include the common "
+            "line, selector-to-cell tube, cell and effluent. Measure before washing."
+        )
+    return downstream + plumbing.flow_cell_clearance_margin_ml
+
+
 class RunzeFluidics:
     """Coordinated fluid handling using SY01B and SV07M.
 
@@ -2345,6 +2359,7 @@ class RunzeFluidics:
         flow_cell = self._plumbing.flow_cell
         if flow_cell is None:
             raise RuntimeError("No flow-cell destination is configured")
+        cell_wash_volume_ml(self._plumbing)
         flow_cell_clear_volume_ml = math.fsum(
             (
                 self._plumbing.flow_cell_full_route_dead_volume_ml,
@@ -2493,12 +2508,17 @@ class RunzeFluidics:
 
         water = self._plumbing.water
         air = self._plumbing.air
-        water_route_plans = self._build_route_plans(
-            destinations=destinations, extra_volume_ml=rinse_volume_ml
-        )
-        air_route_plans = self._build_route_plans(
-            destinations=destinations, extra_volume_ml=0.0
-        )
+        def clearing_routes(extra):
+            return tuple(
+                (port, label, cell_wash_volume_ml(self._plumbing) + extra
+                 if port.destination_kind == "flow_cell" else volume)
+                for port, label, volume in self._build_route_plans(
+                    destinations=destinations, extra_volume_ml=extra
+                )
+            )
+
+        water_route_plans = clearing_routes(rinse_volume_ml)
+        air_route_plans = clearing_routes(0.0)
         water_route_batches = self._build_route_batches(water_route_plans)
         air_route_batches = self._build_route_batches(air_route_plans)
         outlet_purge_volume_ml = self._outlet_purge_volume_ml()

@@ -201,7 +201,7 @@ class RunzeLineMaintenanceTests(unittest.TestCase):
         )
         self.assertTrue(math.isclose(aspirations[0][1] or 0, expected_source_volume))
         self.assertEqual(aspirations[0][2:], (12, "inlet"))
-        self.assertTrue(math.isclose(aspirations[1][1] or 0, 0.7))
+        self.assertTrue(math.isclose(aspirations[1][1] or 0, RUNZE_PLUMBING.flow_cell_full_route_dead_volume_ml + 0.05))
         self.assertEqual(aspirations[1][2:], (12, "inlet"))
         self.assertEqual(syringe.movements[-1], ("empty", None, 4, "inlet"))
 
@@ -231,6 +231,14 @@ class RunzeLineMaintenanceTests(unittest.TestCase):
         self.assertEqual(selector.selected_ports, [8, 8, 9, 6, 7, 8])
         self.assertEqual(syringe.movements[1], ("empty", None, 9, "outlet"))
         self.assertEqual(syringe.movements[-1], ("empty", None, 9, "outlet"))
+
+    def test_cell_wash_subtracts_conditioned_common_line_once(self):
+        from fluidics.runze_fluidics import cell_wash_volume_ml
+
+        plumbing = replace(RUNZE_PLUMBING, flow_cell_full_route_dead_volume_ml=2)
+        self.assertAlmostEqual(cell_wash_volume_ml(plumbing), 2 - plumbing.common_line_dead_volume_ml + 0.05)
+        with self.assertRaisesRegex(ValueError, "complete route"):
+            cell_wash_volume_ml(replace(plumbing, flow_cell_full_route_dead_volume_ml=0.65))
 
     def test_full_route_capacity_failure_happens_before_movement(self) -> None:
         fluidics, syringe, selector, step_names = self._fluidics(capacity_ml=0.6)

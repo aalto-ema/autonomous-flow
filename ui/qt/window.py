@@ -2452,9 +2452,16 @@ class MainWindow(QMainWindow):
         )
         prompt = QMessageBox(self)
         rpm = self.handling.value()
+        from fluidics.runze_fluidics import cell_wash_volume_ml
+
+        try:
+            displacement = cell_wash_volume_ml(self.plumbing)
+        except ValueError as exc:
+            self.message.setText(str(exc))
+            return
         prompt.setWindowTitle("Prepare all lines for washing")
         prompt.setText(
-            f"Wash and final air purge: {rpm} RPM. Secure stock tube ends above waste: {ports}. Place the water inlet in clean rinse water."
+            f"Wash and final air purge: {rpm} RPM. Cell air purge after common line conditioning {displacement:.3f} mL. Check the effluent for residual water. Secure stock tube ends above waste: {ports}. Place the water inlet in clean rinse water."
         )
         prompt.setInformativeText(
             "Confirm the mixing vessel and syringe are empty, the common line, vessel line and syringe outlet are air-filled, the outlet can draw air, and the cell permits air. Route all effluents to waste. Select the inspected water line condition to start."
