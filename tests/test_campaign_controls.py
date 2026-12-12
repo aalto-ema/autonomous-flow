@@ -149,14 +149,26 @@ class CampaignControlTests(unittest.TestCase):
 
     def test_control_and_constrained_sampler(self):
         from analysis.campaigns import rank_candidates
+
         variables = [dict(key=f"fraction:{i}", low=0.1, high=0.7) for i in (1, 2)]
-        ranked = rank_candidates(variables, [], seed=17, mode="balanced", initial=True,
-                                 fraction_budget=0.8, exact=True)
+        ranked = rank_candidates(
+            variables,
+            [],
+            seed=17,
+            mode="balanced",
+            initial=True,
+            fraction_budget=0.8,
+            exact=True,
+        )
         for point, *_ in ranked:
             self.assertAlmostEqual(sum(point), 0.8)
         self.engine.prepare_simulation_example(control=True)
         spec = campaign_spec()
-        stock = next(e.source_stock_id for e in self.engine.experiment.source_configuration.enabled_entries if e.source_stock_id)
+        stock = next(
+            e.source_stock_id
+            for e in self.engine.experiment.source_configuration.enabled_entries
+            if e.source_stock_id
+        )
         spec["fractions"] = {str(stock): 0.6}
         state = self.engine.invoke("engine", "run_campaign", kwargs={"spec": spec})
         self.assertGreater(max(r["target"] for r in state["records"]), 0.1)
@@ -169,10 +181,62 @@ class CampaignControlTests(unittest.TestCase):
                 self.engine.request_pause()
             return original(stage)
 
-        with patch.object(self.engine.experiment, "finish_manual_play_stage", side_effect=pause):
-            self.engine.invoke("engine", "run_campaign", kwargs={"spec": campaign_spec()})
+        with patch.object(
+            self.engine.experiment, "finish_manual_play_stage", side_effect=pause
+        ):
+            self.engine.invoke(
+                "engine", "run_campaign", kwargs={"spec": campaign_spec()}
+            )
         from engine.campaign import build
+
         with self.assertRaisesRegex(RuntimeError, "paused queue"):
             build(self.engine, campaign_spec(), [0.2], "different draft")
         self.assertEqual(self.engine.experiment.snapshot.manual_play_state, "paused")
-        self.assertEqual(self.engine.invoke("engine", "run_campaign", kwargs={"resume": True})["status"], "completed")
+        self.assertEqual(
+            self.engine.invoke("engine", "run_campaign", kwargs={"resume": True})[
+                "status"
+            ],
+            "completed",
+        )
+
+    def test_replicates_confirmation_and_multiobjective_share_budget(self):
+        spec = campaign_spec()
+        spec.update(initial_runs=1, total_runs=5, replicates=1, confirmations=1)
+        spec["target"].update(
+            secondary=dict(kind="ca_noise", duration_s=2, transform="negative"),
+            secondary_weight=0.25,
+            primary_scale=2,
+            secondary_scale=0.2,
+        )
+        state = self.engine.invoke("engine", "run_campaign", kwargs={"spec": spec})
+        records = state["records"]
+        self.assertEqual(
+            [r["phase"] for r in records],
+            ["initial", "replicate", "adaptive", "replicate", "confirmation"],
+        )
+        self.assertEqual(records[0]["signature"], records[1]["signature"])
+        self.assertIsNotNone(records[1]["replicate_sd"])
+        self.assertEqual(len(records[0]["objectives"]), 2)
+        self.assertEqual(state["spec"]["target"]["unit"], "score")
+        self.assertIn(records[-1]["signature"], {r["signature"] for r in records[:-1]})
+        spec.update(total_runs=4)
+        with self.assertRaisesRegex(ValueError, "complete replicate groups"):
+            self.engine.invoke("engine", "run_campaign", kwargs={"spec": spec})
+
+    def test_peak_charge_and_stability_targets(self):
+        ca = ChronoamperometrySettings(1, 0.1, 3)
+        curve = SimpleNamespace(x_values=(0, 1, 2, 3), currents_ua=(1, 2, 3, 4))
+        self.assertAlmostEqual(target_value([curve], ca, dict(kind="ca_charge")), 7.5)
+        self.assertAlmostEqual(
+            target_value([curve], ca, dict(kind="ca_noise", duration_s=2)), 1
+        )
+        cv = SimpleNamespace(
+            x_values=(-2, -1, 0, 1, 2, 1, 0, -1, -2),
+            currents_ua=(0, 1, 2, 4, 0, -1, -4, -1, 0),
+        )
+        self.assertEqual(
+            target_value([cv], None, dict(kind="peak_current", branch="increasing")), 4
+        )
+        self.assertEqual(target_value([cv], None, dict(kind="peak_separation")), 1)
+        with self.assertRaisesRegex(ValueError, "interior peak"):
+            target_value([curve], None, dict(kind="peak_current", branch="increasing"))

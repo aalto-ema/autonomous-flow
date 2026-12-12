@@ -106,7 +106,7 @@ class CampaignPage(QWidget):
         self.total = integer(20, 1, 200)
         self.seed = integer(0, 0, 1000000)
         for title, field in [
-            ("Initial random runs", self.initial),
+            ("Random conditions", self.initial),
             ("Total runs", self.total),
             ("Seed", self.seed),
         ]:
@@ -140,6 +140,13 @@ class CampaignPage(QWidget):
         self.ca_target.addItem("Average over final N seconds", "ca_tail")
         self.ca_target.addItem("Average between two times", "ca_window")
         self.ca_target.addItem("Current at a specified time", "ca_at_time")
+        self.ca_target.addItem("Integrated charge (µC)", "ca_charge")
+        self.ca_target.addItem("Final current SD (µA)", "ca_noise")
+        self.volt_target = ChoiceBox()
+        self.volt_target.addItem("Current at potential", "current_at_potential")
+        self.volt_target.addItem("Peak current (µA)", "peak_current")
+        self.volt_target.addItem("Peak separation (CV, V)", "peak_separation")
+        form.addRow("Voltammetry target", self.volt_target)
         self.ca_duration = number(2, 0.0001, 86400, 4, " s")
         self.ca_start = number(0, 0, 86400, 4, " s")
         self.ca_end = number(2, 0, 86400, 4, " s")
@@ -154,15 +161,36 @@ class CampaignPage(QWidget):
         self.branch.addItem("Increasing potential", "increasing")
         self.branch.addItem("Decreasing potential", "decreasing")
         self.transform = ChoiceBox()
-        self.transform.addItem("Maximize signed current", "signed")
-        self.transform.addItem("Maximize current magnitude", "absolute")
-        self.transform.addItem("Favor more negative current", "negative")
+        self.transform.addItem("Maximize value", "signed")
+        self.transform.addItem("Maximize magnitude", "absolute")
+        self.transform.addItem("Minimize value", "negative")
         self.target_note = QLabel()
         self.target_note.setWordWrap(True)
         layout.addWidget(self.target_note)
         form.addRow("Target potential (CV/LSV)", self.target_potential)
         form.addRow("Scan direction (CV/LSV)", self.branch)
         strategy.addRow("Optimize for", self.transform)
+        self.replicates = integer(0, 0, 199)
+        self.confirmations = integer(0, 0, 199)
+        strategy.addRow("Extra repeats per condition", self.replicates)
+        strategy.addRow("Final runs at best conditions", self.confirmations)
+        self.budget_hint = QLabel()
+        self.budget_hint.setWordWrap(True)
+        layout.addWidget(self.budget_hint)
+        for field in (self.replicates, self.confirmations, self.total, self.initial):
+            field.valueChanged.connect(self.update_budget)
+        self.update_budget()
+        self.secondary = ChoiceBox()
+        self.secondary.addItem("None", "")
+        self.secondary_weight = number(30, 1, 99, 1, " %")
+        self.primary_scale = number(1, 0.000001, 1000000, 6)
+        self.secondary_scale = number(1, 0.000001, 1000000, 6)
+        strategy.addRow("Second objective", self.secondary)
+        form.addRow("Second weight", self.secondary_weight)
+        form.addRow("First reference", self.primary_scale)
+        form.addRow("Second reference", self.secondary_scale)
+        self.secondary.currentIndexChanged.connect(self.update_ca_fields)
+        self.volt_target.currentIndexChanged.connect(self.update_ca_fields)
         for combo in (self.mode, self.ca_target, self.branch, self.transform):
             combo.setSizeAdjustPolicy(ChoiceBox.SizeAdjustPolicy.AdjustToContents)
             combo.setMinimumWidth(
@@ -289,6 +317,18 @@ class CampaignPage(QWidget):
         self.timer.start()
         self.poll()
 
+    def update_budget(self):
+        size = 1 + self.replicates.value()
+        unique, remainder = divmod(
+            self.total.value() - self.confirmations.value(), size
+        )
+        valid = not remainder and unique >= self.initial.value()
+        self.budget_hint.setText(
+            f"{unique} distinct conditions × {size} preparations + {self.confirmations.value()} confirmation runs = {self.total.value()} total."
+            if valid
+            else "Adjust the total to include all random conditions, complete repeat groups and final confirmations."
+        )
+
     def toggle_variable(self, row, column):
         if column == 1:
             check = self.bounds.cellWidget(row, 0)
@@ -373,8 +413,12 @@ class CampaignPage(QWidget):
                         100 if is_fraction else 100000,
                         4,
                     )
-                    field.setAccessibleName(label + (" lower limit" if col == 3 else " upper limit"))
-                    field.setStyleSheet("QDoubleSpinBox:disabled {background:transparent; color:#8494a6; border-color:transparent}")
+                    field.setAccessibleName(
+                        label + (" lower limit" if col == 3 else " upper limit")
+                    )
+                    field.setStyleSheet(
+                        "QDoubleSpinBox:disabled {background:transparent; color:#8494a6; border-color:transparent}"
+                    )
                     field.setEnabled(check.isChecked())
                     check.toggled.connect(field.setEnabled)
                     self.bounds.setCellWidget(row, col, field)
@@ -389,9 +433,23 @@ class CampaignPage(QWidget):
             )
             ca = self.base["method"] == "chronoamperometry"
             self.ca_target.setEnabled(ca)
-            self.update_ca_fields()
+            self.secondary.blockSignals(True)
+            self.secondary.clear()
+            self.secondary.addItem("None", "")
+            if ca:
+                self.secondary.addItem("Minimize final current SD", "ca_noise")
+                self.secondary.addItem("Maximize charge magnitude", "ca_charge")
+            else:
+                self.secondary.addItem("Maximize peak magnitude", "peak_current")
+                if self.base["method"] == "cyclic_voltammetry":
+                    self.secondary.addItem(
+                        "Minimize peak separation", "peak_separation"
+                    )
+            self.secondary.blockSignals(False)
+            self.volt_target.setCurrentIndex(0)
             self.target_potential.setEnabled(not ca)
             self.branch.setEnabled(not ca)
+            self.update_ca_fields()
             self.update_actions()
         except Exception as exc:
             self.status.setText(str(exc))
@@ -406,16 +464,31 @@ class CampaignPage(QWidget):
         current = self.w.protocol_parameters()
         settings = asdict(current.pop("measurement_settings"))
         current["cleanup_settings"] = asdict(current["cleanup_settings"])
-        fractions = {str(e.source_stock_id): self.w.queue.cellWidget(0, c).value()
-                     for c, e in enumerate(self.w.variable_stocks, 1) if self.w.queue.rowCount()}
-        changed = [key for key, value in (settings | current | fractions).items()
-                   if value != (self.base["settings"] | self.base["protocol"] | self.base["fractions"]).get(key)]
+        fractions = {
+            str(e.source_stock_id): self.w.queue.cellWidget(0, c).value()
+            for c, e in enumerate(self.w.variable_stocks, 1)
+            if self.w.queue.rowCount()
+        }
+        changed = [
+            key
+            for key, value in (settings | current | fractions).items()
+            if value
+            != (
+                self.base["settings"] | self.base["protocol"] | self.base["fractions"]
+            ).get(key)
+        ]
         if changed or fractions.keys() != self.base["fractions"].keys():
-            raise ValueError("Setup changed. Reload bottles and measurement settings before starting. Check " +
-                             ", ".join(key.replace("_", " ") for key in changed or ["first recipe"]))
+            raise ValueError(
+                "Setup changed. Reload bottles and measurement settings before starting. Check "
+                + ", ".join(
+                    key.replace("_", " ") for key in changed or ["first recipe"]
+                )
+            )
         spec = json.loads(json.dumps(self.base))
         spec.update(
             initial_runs=self.initial.value(),
+            replicates=self.replicates.value(),
+            confirmations=self.confirmations.value(),
             total_runs=self.total.value(),
             seed=self.seed.value(),
             mode=self.mode.currentData(),
@@ -436,7 +509,7 @@ class CampaignPage(QWidget):
         spec["target"] = dict(
             kind="ca_tail"
             if spec["method"] == "chronoamperometry"
-            else "current_at_potential",
+            else self.volt_target.currentData(),
             potential_v=self.target_potential.value(),
             branch=self.branch.currentData(),
             transform=self.transform.currentData(),
@@ -449,6 +522,20 @@ class CampaignPage(QWidget):
                 end_s=self.ca_end.value(),
                 time_s=self.ca_end.value(),
             )
+        if self.secondary.currentData():
+            kind = self.secondary.currentData()
+            spec["target"].update(
+                secondary=dict(
+                    kind=kind,
+                    duration_s=self.ca_duration.value(),
+                    transform="absolute"
+                    if kind in {"ca_charge", "peak_current"}
+                    else "negative",
+                ),
+                primary_scale=self.primary_scale.value(),
+                secondary_scale=self.secondary_scale.value(),
+                secondary_weight=self.secondary_weight.value() / 100,
+            )
         return spec
 
     def update_ca_fields(self):
@@ -456,11 +543,32 @@ class CampaignPage(QWidget):
         enabled = self.ca_target.isEnabled()
         for field, visible in (
             (self.ca_target, enabled),
-            (self.ca_duration, enabled and mode == "ca_tail"),
+            (self.volt_target, not enabled),
+            (
+                self.ca_duration,
+                enabled
+                and (
+                    mode in {"ca_tail", "ca_noise"}
+                    or self.secondary.currentData() == "ca_noise"
+                ),
+            ),
             (self.ca_start, enabled and mode == "ca_window"),
-            (self.ca_end, enabled and mode != "ca_tail"),
-            (self.target_potential, not enabled),
-            (self.branch, not enabled),
+            (self.ca_end, enabled and mode in {"ca_window", "ca_at_time"}),
+            (
+                self.target_potential,
+                not enabled and self.volt_target.currentIndex() == 0,
+            ),
+            (
+                self.branch,
+                not enabled
+                and (
+                    self.volt_target.currentIndex() != 2
+                    or self.secondary.currentData() == "peak_current"
+                ),
+            ),
+            (self.secondary_weight, bool(self.secondary.currentData())),
+            (self.primary_scale, bool(self.secondary.currentData())),
+            (self.secondary_scale, bool(self.secondary.currentData())),
         ):
             self.target_form.setRowVisible(field, visible)
         cast(QLabel, self.target_form.labelForField(self.ca_end)).setText(
@@ -476,7 +584,37 @@ class CampaignPage(QWidget):
             if enabled
             else "Current is evaluated at the selected potential and scan direction."
         )
-        self.ca_duration.setEnabled(enabled and mode == "ca_tail")
+        from analysis.campaigns import objective_unit
+
+        primary = mode if enabled else self.volt_target.currentData()
+        self.primary_scale.setSuffix(" " + objective_unit(primary))
+        self.secondary_scale.setSuffix(
+            " " + objective_unit(self.secondary.currentData())
+        )
+        if primary in {"peak_current", "peak_separation"}:
+            self.target_note.setText(
+                "Uses interior extrema on each scan branch without baseline subtraction. Inspect peaks before interpreting results."
+            )
+        elif primary == "ca_charge":
+            self.target_note.setText(
+                "Trapezoidal charge over the recorded time range, including background current."
+            )
+        elif primary == "ca_noise":
+            self.target_note.setText(
+                "Sample standard deviation over the final window. Select Minimize value for a steadier current."
+            )
+        if self.secondary.currentData():
+            self.target_note.setText(
+                self.target_note.text()
+                + " Each signed objective is divided by its reference scale before weighting. Set scales to scientifically meaningful changes."
+            )
+        self.ca_duration.setEnabled(
+            enabled
+            and (
+                mode in {"ca_tail", "ca_noise"}
+                or self.secondary.currentData() == "ca_noise"
+            )
+        )
         self.ca_start.setEnabled(enabled and mode == "ca_window")
         self.ca_end.setEnabled(enabled and mode in {"ca_window", "ca_at_time"})
 
@@ -500,10 +638,7 @@ class CampaignPage(QWidget):
             spec = self.spec()
             self.sections.setCurrentIndex(1)
             self.w.call(
-                "engine",
-                "run_campaign",
-                {"spec": spec},
-                lambda _: self.finished(),
+                "engine", "run_campaign", {"spec": spec}, lambda _: self.finished()
             )
         except Exception as exc:
             self.status.setText(str(exc))
@@ -545,14 +680,23 @@ class CampaignPage(QWidget):
 
     def update_actions(self):
         status = self.state["status"] if self.state else None
-        busy = bool(self.w.snapshot and self.w.snapshot.busy or "command-run_campaign" in self.w.pending)
+        busy = bool(
+            self.w.snapshot
+            and self.w.snapshot.busy
+            or "command-run_campaign" in self.w.pending
+        )
         live = busy and status == "running"
         enabled = {
-            "Start new campaign": self.base is not None and not busy and status not in {"paused", "running"},
-            "Resume campaign": not busy and status in {"paused", "running", "failed", "stopped"},
+            "Start new campaign": self.base is not None
+            and not busy
+            and status not in {"paused", "running"},
+            "Resume campaign": not busy
+            and status in {"paused", "running", "failed", "stopped"},
             "Pause": live and not self.finishing,
             "Finish current and stop": live or status == "paused",
-            "Stop immediately": live or status == "paused" or "command-run_campaign" in self.w.pending,
+            "Stop immediately": live
+            or status == "paused"
+            or "command-run_campaign" in self.w.pending,
         }
         for name, button in self.actions_by_name.items():
             button.setEnabled(enabled[name])
@@ -575,9 +719,21 @@ class CampaignPage(QWidget):
                 )
             )
         elif state["records"]:
-            detail = f"\nBest observed target: {max(r['target'] for r in state['records']):.5g} µA"
+            from analysis.campaigns import best_group
+
+            group = best_group(state["records"])
+            unit = state["spec"]["target"].get("unit", "µA")
+            conditions = ", ".join(
+                f"{v['label']} {x * v.get('display_scale', 1):.4g}"
+                for v, x in zip(state["spec"]["variables"], group[0]["values"])
+            )
+            detail = f"\nBest mean {sum(r['target'] for r in group) / len(group):.5g} {unit} · {conditions}"
+            if group[-1].get("replicate_sd") is not None:
+                detail += f" · SD {group[-1]['replicate_sd']:.3g} ({len(group)} runs)"
         targets = [r["target"] for r in state["records"]]
-        if len(targets) > 1 and max(targets) - min(targets) < max(1e-9, abs(max(targets)) * 1e-6):
+        if len(targets) > 1 and max(targets) - min(targets) < max(
+            1e-9, abs(max(targets)) * 1e-6
+        ):
             detail += "\nFlat response. Check the sample and target window before interpreting an optimum."
         if state["status"] in {"completed", "stopped", "failed"}:
             self.finishing = False
@@ -696,9 +852,11 @@ class CampaignPage(QWidget):
             + ". Choose X/Y to view another pair; clear pins to start over."
         )
         self.map_note.setText(
-            "One variable · Shading shows two model standard deviations around the predicted response."
-            if self.axis_x.count() == 1 else
-            "Conditional model slices. Held values are shown beside each pair. Dots project observations with potentially different held values. Uncertainty is model standard deviation, not measurement error."
+            "Fixed water · one stock balances the remaining percentage. Only feasible slices are shown."
+            if self.state["spec"].get("exact_fractions")
+            else "One variable · Shading shows two model standard deviations around the predicted response."
+            if self.axis_x.count() == 1
+            else "Conditional model slices. Held values are shown beside each pair. Dots project observations with potentially different held values. Uncertainty is model standard deviation, not measurement error."
         )
 
     def show_trace(self):

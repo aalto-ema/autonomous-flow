@@ -6,7 +6,13 @@ from dataclasses import asdict, fields
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from analysis.campaigns import TARGET_VERSION, rank_candidates, target_value
+from analysis.campaigns import (
+    TARGET_VERSION,
+    best_group,
+    objective_unit,
+    rank_candidates,
+    score_trace,
+)
 from controllers.experiment_controller import (
     ExperimentCleanupSettings,
     _experiment_plan_from_payload,
@@ -56,6 +62,15 @@ def validate(engine, spec):
         isinstance(spec[k], int) for k in ("initial_runs", "total_runs", "seed")
     ):
         raise ValueError("Run counts and random seed must be integers.")
+    for key in ("replicates", "confirmations"):
+        if type(spec.get(key, 0)) is not int or not 0 <= spec.get(key, 0) <= 199:
+            raise ValueError("Use whole numbers for repeats and confirmation runs")
+    group = 1 + spec.get("replicates", 0)
+    available = spec["total_runs"] - spec.get("confirmations", 0)
+    if available < group * spec["initial_runs"] or available % group:
+        raise ValueError(
+            "After reserving confirmation runs, allow complete replicate groups for all initial conditions and adaptive runs"
+        )
     method = METHODS[spec["method"]](**spec["settings"])
     configuration = engine.experiment.source_configuration
     variable_stocks = {
@@ -105,9 +120,12 @@ def validate(engine, spec):
     target = spec["target"]
     if target.get("transform", "signed") not in {"signed", "absolute", "negative"}:
         raise ValueError("Unknown target current transformation.")
+    duration_low = 0.0
     if spec["method"] == "chronoamperometry":
         kind = target["kind"]
-        if kind == "ca_tail":
+        if kind == "ca_charge":
+            required = 0
+        elif kind in {"ca_tail", "ca_noise"}:
             required = target.get("duration_s", 2)
             if not math.isfinite(required) or required <= 0:
                 raise ValueError("CA averaging duration must be positive and finite.")
@@ -133,12 +151,54 @@ def validate(engine, spec):
             raise ValueError(
                 "Every CA duration must cover the selected target window/time (default: final two seconds)."
             )
+    elif target["kind"] == "peak_separation":
+        if spec["method"] != "cyclic_voltammetry":
+            raise ValueError("Peak separation requires cyclic voltammetry")
+    elif target["kind"] == "peak_current":
+        if target.get("branch") not in {"increasing", "decreasing"}:
+            raise ValueError("Choose a scan branch for peak current")
     elif (
         target["kind"] != "current_at_potential"
         or target.get("branch") not in {"increasing", "decreasing"}
         or not math.isfinite(target["potential_v"])
     ):
         raise ValueError("Choose a finite target potential and scan direction.")
+    target["unit"] = objective_unit(target["kind"])
+    if target.get("secondary"):
+        other = target["secondary"]
+        allowed = {
+            "chronoamperometry": {"ca_noise", "ca_charge"},
+            "cyclic_voltammetry": {"peak_separation", "peak_current"},
+            "linear_sweep_voltammetry": {"peak_current"},
+        }
+        if (
+            other["kind"] not in allowed[spec["method"]]
+            or other["kind"] == target["kind"]
+        ):
+            raise ValueError("Choose two distinct compatible targets")
+        if other.get("transform") not in {"signed", "absolute", "negative"}:
+            raise ValueError("Choose a secondary target direction")
+        if other["kind"] == "peak_current":
+            other["branch"] = target.get("branch", "increasing")
+        if not 0 < target["secondary_weight"] < 1 or any(
+            not math.isfinite(target[k]) or target[k] <= 0
+            for k in ("primary_scale", "secondary_scale")
+        ):
+            raise ValueError(
+                "Set positive reference scales and a weight between 0 and 100%"
+            )
+        target["unit"] = "score"
+    for objective in (target, target.get("secondary", {})):
+        if objective.get("kind") == "ca_noise":
+            window = objective.get("duration_s", 2)
+            interval = next(
+                (v["high"] for v in spec["variables"] if v["key"] == "interval_time_s"),
+                method.interval_time_s,
+            )
+            if not 2 * interval <= window <= duration_low:
+                raise ValueError(
+                    "Stability needs a final window covering at least three samples in every run"
+                )
     fixed = sum(e.locked_fraction or 0 for e in configuration.entries if e.enabled)
     lower = sum(
         next(
@@ -149,12 +209,24 @@ def validate(engine, spec):
     )
     if fixed + lower > 1 + 1e-10:
         raise ValueError("Minimum fractions plus fixed components exceed 100%.")
-    exact = any(e.enabled and e.source_config_key == "water" and e.locked_fraction is not None
-                for e in configuration.entries)
-    budget = 1 - fixed - sum(value for key, value in fractions.items() if f"fraction:{key}" not in keys)
-    upper = sum(v["high"] for v in spec["variables"] if v["key"].startswith("fraction:"))
+    exact = any(
+        e.enabled and e.source_config_key == "water" and e.locked_fraction is not None
+        for e in configuration.entries
+    )
+    budget = (
+        1
+        - fixed
+        - sum(
+            value for key, value in fractions.items() if f"fraction:{key}" not in keys
+        )
+    )
+    upper = sum(
+        v["high"] for v in spec["variables"] if v["key"].startswith("fraction:")
+    )
     if exact and upper < budget - 1e-10:
-        raise ValueError("Maximum stock fractions cannot fill the mixture with fixed water")
+        raise ValueError(
+            "Maximum stock fractions cannot fill the mixture with fixed water"
+        )
     spec["fraction_budget"] = budget
     spec["exact_fractions"] = exact
     spec["fixed_fraction"] = fixed
@@ -174,6 +246,14 @@ def settings_for(spec, values):
             settings[var["key"]] = int(value) if var.get("integer") else value
     method = METHODS[spec["method"]](**settings)
     target = spec["target"]
+    if (
+        target["kind"] == "peak_current"
+        or target.get("secondary", {}).get("kind") == "peak_current"
+    ):
+        if isinstance(method, LinearSweepVoltammetrySettings) and (
+            method.end_potential_v > method.begin_potential_v
+        ) != (target["branch"] == "increasing"):
+            raise ValueError("Peak direction does not match the LSV sweep")
     if target["kind"] == "current_at_potential":
         bounds = (
             [
@@ -244,7 +324,34 @@ def signature(plan):
 def choose(engine, state):
     spec = state["spec"]
     seen = {r["signature"] for r in state["records"]}
-    initial = len(state["records"]) < spec["initial_runs"]
+    records = state["records"]
+    size = 1 + spec.get("replicates", 0)
+    initial = len(records) < spec["initial_runs"] * size
+    name = f"BO {state['id']} · {len(records) + len(state.get('excluded', [])) + 1}"
+    confirming = len(records) >= spec["total_runs"] - spec.get("confirmations", 0)
+    if confirming or len(records) % size:
+        # Freeze the best pre-confirmation condition for the entire final block.
+        reference = (
+            best_group(records[: spec["total_runs"] - spec["confirmations"]])[0]
+            if confirming
+            else records[-1]
+        )
+        values = reference["requested_values"]
+        plan = build(engine, spec, values, name)
+        if signature(plan) != reference["signature"]:
+            raise ValueError(
+                "Conditions changed since the original run. Check the active calibration."
+            )
+        return dict(
+            values=values,
+            phase="confirmation" if confirming else "replicate",
+            name=name,
+            signature=reference["signature"],
+            plan=_experiment_plan_to_payload(plan),
+            predicted=None,
+            uncertainty=None,
+            repeat_of=reference["mixture_id"],
+        )
     error = "No unused feasible candidate."
     for values, mean, uncertainty in rank_candidates(
         spec["variables"],
@@ -255,8 +362,9 @@ def choose(engine, state):
         fraction_budget=spec.get("fraction_budget"),
         exact=spec.get("exact_fractions", False),
     ):
+        if engine._abort.is_set():
+            raise RuntimeError("Campaign cancelled during candidate selection")
         try:
-            name = f"BO {state['id']} · {len(state['records']) + len(state.get('excluded', [])) + 1}"
             plan = build(engine, spec, values, name)
             key = signature(plan)
             if key in seen:
@@ -335,19 +443,32 @@ def record(engine, state):
             "Campaign acquisition is incomplete; no value was fed to the model."
         )
     values = []
+    components = []
     for run, measurement in matches:
         loaded = engine.experiment.load_saved_experiment_measurement(
             run=run, measurement=measurement
         )
-        values.append(
-            target_value(
-                loaded.series, plan.measurement_settings, state["spec"]["target"]
-            )
+        score, vector = score_trace(
+            loaded.series, plan.measurement_settings, state["spec"]["target"]
         )
+        values.append(score)
+        components.append(vector)
+    import statistics
+
+    mean = statistics.mean(values)
+    previous = [
+        r["target"] for r in state["records"] if r["signature"] == active["signature"]
+    ]
+    if not math.isfinite(mean):
+        raise ValueError("Invalid result excluded from model update")
     state["records"].append(
         dict(active)
         | {
-            "target": sum(values) / len(values),
+            "target": mean,
+            "objectives": [statistics.mean(column) for column in zip(*components)],
+            "measurement_scores": values,
+            "replicate_sd": statistics.stdev(previous + [mean]) if previous else None,
+            "qc": "complete finite target",
             "requested_values": active["values"],
             "values": commanded_values(state["spec"], plan, active["values"]),
             "volume_basis": "nominal syringe steps",
@@ -377,7 +498,9 @@ def run(engine, spec=None, *, resume=False, finish_current=False):
         )
     old = load(engine)
     if not resume and engine.experiment.snapshot.manual_play_state != "inactive":
-        raise ValueError("Resume or discard the paused queue before starting a campaign")
+        raise ValueError(
+            "Resume or discard the paused queue before starting a campaign"
+        )
     if resume:
         if not old or old["status"] == "completed":
             raise ValueError("There is no resumable campaign.")

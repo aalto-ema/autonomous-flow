@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-TARGET_VERSION = "1.1"
+TARGET_VERSION = "2.0"
 MODES = {"hotspot": 0.2, "balanced": 1.0, "screening": None}
 
 
@@ -34,14 +34,18 @@ def normalize(values, variables):
     return (np.asarray(values) - low) / span
 
 
-def rank_candidates(variables, records, *, seed, mode, initial, fraction_budget=None, exact=False):
+def rank_candidates(
+    variables, records, *, seed, mode, initial, fraction_budget=None, exact=False
+):
     if mode not in MODES:
         raise ValueError("Choose hotspot, screening or balanced acquisition.")
     rng = np.random.default_rng(seed)
     low = np.array([v["low"] for v in variables])
     high = np.array([v["high"] for v in variables])
     candidates = rng.uniform(low, high, size=(512, len(variables)))
-    indices = [i for i, v in enumerate(variables) if v.get("key", "").startswith("fraction:")]
+    indices = [
+        i for i, v in enumerate(variables) if v.get("key", "").startswith("fraction:")
+    ]
     if fraction_budget is not None and indices:
         # Draw on the bounded simplex. Randomize the dependent stock to
         # avoid always putting the residual on the same component.
@@ -49,11 +53,13 @@ def rank_candidates(variables, records, *, seed, mode, initial, fraction_budget=
             left = float(fraction_budget)
             order = rng.permutation(indices)
             for k, i in enumerate(order):
-                tail = order[k + 1:]
+                tail = order[k + 1 :]
                 lo = max(low[i], left - high[tail].sum()) if exact else low[i]
                 hi = min(high[i], left - low[tail].sum())
                 if hi < lo - 1e-10:
-                    raise ValueError("Stock bounds cannot satisfy the remaining mixture percentage")
+                    raise ValueError(
+                        "Stock bounds cannot satisfy the remaining mixture percentage"
+                    )
                 point[i] = np.clip(rng.uniform(lo, max(lo, hi)), low[i], high[i])
                 left -= point[i]
     for i, var in enumerate(variables):
@@ -94,7 +100,32 @@ def target_value(series, settings, target):
             or not np.all(np.isfinite(y))
         ):
             raise ValueError("Target needs complete, finite X/Y data.")
-        if target["kind"] in {"ca_tail", "ca_window", "ca_at_time"}:
+        kind = target["kind"]
+        if kind in {"peak_current", "peak_separation"}:
+
+            def peak(direction, x=x, y=y):
+                start = np.flatnonzero(np.diff(x) * direction > 0)
+                if len(start) < 3:
+                    raise ValueError("Too few points on the selected scan branch")
+                # Require an interior local extremum, not a window edge.
+                interior = start[start > 0]
+                interior = interior[(x[interior] - x[interior - 1]) * direction > 0]
+                if not len(interior):
+                    raise ValueError("No interior peak on the requested branch")
+                i = int(interior[np.argmax(direction * y[interior])])
+                if direction * y[i] <= max(direction * y[i - 1], direction * y[i + 1]):
+                    raise ValueError(
+                        "No resolved interior peak. Inspect the trace before continuing."
+                    )
+                return i
+
+            if kind == "peak_separation":
+                values.append(float(abs(x[peak(1)] - x[peak(-1)])))
+            else:
+                values.append(
+                    float(y[peak(1 if target["branch"] == "increasing" else -1)])
+                )
+        elif kind in {"ca_tail", "ca_window", "ca_at_time", "ca_charge", "ca_noise"}:
             end_of_trace = float(x[-1])
             if (
                 np.any(np.diff(x) <= 0)
@@ -102,17 +133,27 @@ def target_value(series, settings, target):
                 > settings.interval_time_s * 1.1 + 1e-8
             ):
                 raise ValueError("CA target requires a complete measurement trace.")
-            kind = target["kind"]
+            if kind == "ca_charge":
+                if x[0] > settings.interval_time_s + 1e-8:
+                    raise ValueError(
+                        "Charge requires acquisition from the initial sample"
+                    )
+                values.append(float(np.sum(np.diff(x) * (y[1:] + y[:-1]) / 2)))
+                continue
             if kind == "ca_at_time":
                 point = float(target["time_s"])
                 if not x[0] <= point <= end_of_trace:
                     raise ValueError("Selected CA time is not covered by the trace.")
                 values.append(float(np.interp(point, x, y)))
                 continue
-            end = end_of_trace if kind == "ca_tail" else float(target["end_s"])
+            end = (
+                end_of_trace
+                if kind in {"ca_tail", "ca_noise"}
+                else float(target["end_s"])
+            )
             start = (
                 end - float(target.get("duration_s", 2))
-                if kind == "ca_tail"
+                if kind in {"ca_tail", "ca_noise"}
                 else float(target["start_s"])
             )
             if not (0 <= start < end <= end_of_trace + 1e-8) or x[0] > start + 1e-8:
@@ -121,6 +162,14 @@ def target_value(series, settings, target):
                 )
             points = np.r_[start, x[(x > start) & (x < end)], end]
             current = np.interp(points, x, y)
+            if kind == "ca_noise":
+                samples = y[(x >= start) & (x <= end)]
+                if len(samples) < 3:
+                    raise ValueError(
+                        "Stability requires at least three samples in the final window"
+                    )
+                values.append(float(np.std(samples, ddof=1)))
+                continue
             values.append(
                 float(
                     np.sum(np.diff(points) * (current[:-1] + current[1:]) / 2)
@@ -148,6 +197,8 @@ def target_value(series, settings, target):
     if not values:
         raise ValueError("Measurement contains no target curves.")
     raw = float(np.mean(values))
+    if not math.isfinite(raw):
+        raise ValueError("Non-finite objective. Inspect the raw trace.")
     transform = target.get("transform", "signed")
     return (
         abs(raw)
@@ -156,3 +207,42 @@ def target_value(series, settings, target):
         if transform == "negative"
         else raw
     )
+
+
+def objective_unit(kind):
+    return {"ca_charge": "µC", "peak_separation": "V"}.get(kind, "µA")
+
+
+def score_trace(series, settings, target):
+    """Weighted utility in user-specified reference units, always maximized."""
+    primary = target_value(series, settings, target)
+    secondary = target.get("secondary")
+    if not secondary:
+        return primary, [primary]
+    other = target_value(series, settings, secondary)
+    weight = target["secondary_weight"]
+    score = (1 - weight) * primary / target["primary_scale"] + weight * other / target[
+        "secondary_scale"
+    ]
+    if not math.isfinite(score):
+        raise ValueError("Invalid combined score. Check the reference scales.")
+    return score, [primary, other]
+
+
+def best_group(records):
+    """Rank distinct commanded conditions by mean utility, including replicates."""
+    groups = {}
+    for record in records:
+        groups.setdefault(record["signature"], []).append(record)
+    return max(
+        groups.values(), key=lambda rows: sum(r["target"] for r in rows) / len(rows)
+    )
+
+
+def pareto_rows(records):
+    points = [r["objectives"] for r in records]
+    return {
+        i
+        for i, (a, b) in enumerate(points)
+        if not any(x >= a and y >= b and (x > a or y > b) for x, y in points)
+    }

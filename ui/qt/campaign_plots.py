@@ -33,20 +33,47 @@ def calculate_maps(state, pairs, reference):
         points[:, a] = xx if a == b else gx.ravel()
         if a != b:
             points[:, b] = gy.ravel()
+        # For a fixed balance the feasible region can be a line rather
+        # than a surface. Resolve the dependent component before predicting.
+        spec = state["spec"]
+        fractional = [
+            j for j, v in enumerate(variables) if v["key"].startswith("fraction:")
+        ]
+        dependent = -1
+        if spec.get("exact_fractions") and fractional:
+            dependent = next((j for j in fractional if j not in {a, b}), fractional[-1])
+            points[:, dependent] = spec["fraction_budget"] - points[
+                :, [j for j in fractional if j != dependent]
+            ].sum(axis=1)
         mask = np.ones(len(points), dtype=bool)
         for i, point in enumerate(points):
             try:
                 _, fractions = settings_for(state["spec"], point)
                 mask[i] = (
-                    sum(fractions.values()) + state["spec"].get("fixed_fraction", 0)
+                    abs(sum(fractions.values()) + spec.get("fixed_fraction", 0) - 1)
+                    <= 1e-9
+                    if spec.get("exact_fractions")
+                    else sum(fractions.values()) + spec.get("fixed_fraction", 0)
                     <= 1 + 1e-10
                 )
             except ValueError:
                 mask[i] = False
+        if spec.get("exact_fractions") and fractional:
+            if dependent in {a, b}:
+                axis = (
+                    gx.ravel()
+                    if dependent == a and a != b
+                    else gy.ravel()
+                    if a != b
+                    else xx
+                )
+                step = (variables[dependent]["high"] - variables[dependent]["low"]) / 29
+                mask &= np.abs(points[:, dependent] - axis) <= step / 2 + 1e-9
         fixed = ", ".join(
             f"{v['label']}={ref[i] * v.get('display_scale', 1):.4g}"
             for i, v in enumerate(variables)
             if i not in {a, b}
+            and not (spec.get("exact_fractions") and fractional and i == dependent)
         )
         result["maps"].append(
             dict(a=a, b=b, xx=xx, gx=gx, gy=gy, mask=mask, fixed=fixed)
@@ -75,7 +102,9 @@ def render_maps(canvas, result):
     history = axes[0, 0]
     history.set_title("Observed target / best so far")
     history.set_xlabel("Experiment")
-    history.set_ylabel("Target (µA)")
+    spec = result["state"]["spec"]
+    unit = spec.get("target", {}).get("unit", "µA")
+    history.set_ylabel(f"Target ({unit})")
     if not len(y):
         axes[0, 1].text(0.5, 0.5, "Waiting for measurements", ha="center")
         axes[0, 1].set_axis_off()
@@ -90,7 +119,9 @@ def render_maps(canvas, result):
     history.plot(n, y, "o-", label="Observed")
     history.plot(n, np.maximum.accumulate(y), label="Best")
     history.axvline(
-        result["state"]["spec"]["initial_runs"] + 0.5, color="#aaa", linestyle=":"
+        spec["initial_runs"] * (1 + spec.get("replicates", 0)) + 0.5,
+        color="#aaa",
+        linestyle=":",
     )
     history.legend(fontsize=8)
     variables = result["state"]["spec"]["variables"]
@@ -111,8 +142,8 @@ def render_maps(canvas, result):
         else:
             history.set_title("Observed target / best so far", fontsize=10)
         for ax, z, title in [
-            (axes[row, 1], item["mean"], "Predicted target (µA)"),
-            (axes[row, 2], item["std"], "Model uncertainty (µA)"),
+            (axes[row, 1], item["mean"], f"Predicted target ({unit})"),
+            (axes[row, 2], item["std"], f"Model uncertainty ({unit})"),
         ]:
             ax.set_title(title, fontsize=10)
             ax.set_xlabel(av["label"], fontsize=9)

@@ -69,3 +69,21 @@ Experiment templates retain the method, handling and cleaning settings, source i
 ## Water calibration
 
 Use **Setup → Calibration** to record tube volumes, run automatic water collections (10 mL by default), and verify an optional dosing correction. The initial acceptance limit is editable and defaults to ±5%. The guide supports different measuring-cylinder graduations, exports/imports calibration reports, and works in simulation. A new measured verification must pass before a correction can affect future dosing. See the [step-by-step guide](docs/calibration-guide.md).
+
+## Campaigns and reviewed runs
+
+Open **Autonomous** for a fresh campaign. Load the saved bottles, first recipe and default measurement method. Reload after editing the original setup. Check the displayed bounds, including pulse settings. Paused campaigns own the execution queue until resumed or deliberately stopped. Immediate stop cancels pending steps. Verify actual motion and inspect lines in Maintenance before recovery.
+
+Use **Overview → Try a synthetic BO campaign** in simulation. The illustrative 1 mM control has a CA maximum near 60% stock and 0.45 V. Water alone is a blank. Setup → Simulation offers nominal motion and acquisition timing, partial pump travel and interrupted acquisition. Valve delays, exact device timing, real chemistry and delivery accuracy require separate checks.
+
+- **Random conditions** counts distinct initial proposals. Each extra repeat is a fresh preparation. Final confirmations repeat the highest mean observed condition, frozen before the confirmation block. All count toward the total. For 3 random conditions, 1 repeat each, 2 adaptive conditions and 2 final checks, set 12 total.
+- Bounds apply to requested and nominal step-rounded fractions. Fixed water constrains the sum of the other components. Model uncertainty describes the fitted model. Repeat SD describes variability between preparations.
+- CA charge integrates the sampled trace in µC without baseline correction. Stability uses the sample SD of the final window. Select **Minimize value** to favor stability. Peak current uses the interior extremum in the selected scan direction. CV peak separation is the absolute potential difference in volts between branch extrema. Inspect raw traces for noise or multiple peaks. These are simple screening metrics.
+- An optional second objective uses a weighted score. Each utility is the raw, negative or absolute value as selected, divided by its positive reference scale. The displayed second weight applies to the second utility and the remaining weight to the first. The acquisition model optimizes that scalar score. Campaign history also identifies non-dominated measured pairs. Invalid targets interrupt the run before the observation enters the model.
+- **Campaign history** opens archived outcomes. **Results → Actions → Repeat selected experiment** requires matching stock IDs, ports and fixed fractions. Review the rebuilt plan using current tubing and calibration. Older measurements without resolved recipes support method reuse only. Export the analysis ZIP for curve data, settings, stock details, commands, calibration, recorded workflow events and applicable campaign decisions.
+
+## Fluidics checks before unattended use
+
+Review rehearses automatic fluid handling on isolated virtual devices. The time estimate excludes valve, polling and communication delays. Draw estimates include priming and cleaning. Stock allowances still represent usable recipe volumes after reserving maintenance liquid. Waste space is an optional operator check. Reserve extra capacity for residual liquid and confirm physically.
+
+The **complete flow-cell route** includes the common line, selector-to-cell tube, cell and effluent. The default is an estimate. Older profiles with inconsistent overlapping volumes need measured values before washing. The wash conditions the common line separately and uses downstream volume plus clearance for the cell purge. Confirm the effluent endpoint on the installed apparatus. Air-filled states are inferred. Verify calibration with independent cylinder readings and validate representative small doses on the intended delivery route.
