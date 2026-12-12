@@ -144,6 +144,7 @@ class MainWindow(QMainWindow):
         self.plot_indices = {}
         self.plot_series = {}
         self.metric_label = ""
+        self.history_measurement_id: int | None = None
         self.result_records = []
         self.session_records = []
         self.event_cursor = 0
@@ -2026,6 +2027,9 @@ class MainWindow(QMainWindow):
             self.result_for_index(i)[1].measurement_id
             for i in self.result_table.selectionModel().selectedRows()
         }
+        if getattr(self, "history_measurement_id", None) is not None:
+            previous = {self.history_measurement_id}
+            self.history_measurement_id = None
         self.result_records = [(run, m) for run in runs[:50] for m in run.measurements]
         from ui.qt.history import result_label
 

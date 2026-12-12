@@ -186,6 +186,12 @@ class CampaignPage(QWidget):
         self.primary_scale = number(1, 0.000001, 1000000, 6)
         self.secondary_scale = number(1, 0.000001, 1000000, 6)
         strategy.addRow("Second objective", self.secondary)
+        self.qc_current = number(0, 0, 1e9, 4, " µA")
+        self.qc_current.setSpecialValueText("Off")
+        self.qc_current.setToolTip(
+            "After acquisition, withhold the run from the model if any absolute current exceeds this threshold. This does not limit the instrument."
+        )
+        strategy.addRow("Flag measured |I| above", self.qc_current)
         form.addRow("Second weight", self.secondary_weight)
         form.addRow("First reference", self.primary_scale)
         form.addRow("Second reference", self.secondary_scale)
@@ -488,6 +494,7 @@ class CampaignPage(QWidget):
         spec.update(
             initial_runs=self.initial.value(),
             replicates=self.replicates.value(),
+            qc_current_ua=self.qc_current.value(),
             confirmations=self.confirmations.value(),
             total_runs=self.total.value(),
             seed=self.seed.value(),

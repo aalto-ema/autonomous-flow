@@ -240,3 +240,13 @@ class CampaignControlTests(unittest.TestCase):
         self.assertEqual(target_value([cv], None, dict(kind="peak_separation")), 1)
         with self.assertRaisesRegex(ValueError, "interior peak"):
             target_value([curve], None, dict(kind="peak_current", branch="increasing"))
+
+    def test_quality_limit_prevents_model_update_without_losing_raw_data(self):
+        spec = campaign_spec()
+        spec["qc_current_ua"] = 0.00001
+        with self.assertRaisesRegex(ValueError, "No model update"):
+            self.engine.invoke("engine", "run_campaign", kwargs={"spec": spec})
+        state = self.engine.campaign_status()
+        self.assertEqual(state["records"], [])
+        self.assertIn("exceeded", state["active"]["qc"])
+        self.assertEqual(len(self.engine.experiment.list_saved_experiment_runs()), 1)

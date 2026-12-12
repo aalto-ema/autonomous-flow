@@ -185,7 +185,9 @@ def browse(w):
                 )
             else:
                 w.go(4)
+                w.history_measurement_id = record["measurement_ids"][0]
                 w.search.setText(record["name"])
+                w.search_timer.stop()
                 w.filter_results()
 
         def display(i):

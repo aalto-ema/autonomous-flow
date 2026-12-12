@@ -71,6 +71,11 @@ def validate(engine, spec):
         raise ValueError(
             "After reserving confirmation runs, allow complete replicate groups for all initial conditions and adaptive runs"
         )
+    ceiling = spec.get("qc_current_ua", 0)
+    if not math.isfinite(ceiling) or ceiling < 0:
+        raise ValueError(
+            "Enter a nonnegative current threshold for data quality review"
+        )
     method = METHODS[spec["method"]](**spec["settings"])
     configuration = engine.experiment.source_configuration
     variable_stocks = {
@@ -248,14 +253,17 @@ def settings_for(spec, values):
             settings[var["key"]] = int(value) if var.get("integer") else value
     method = METHODS[spec["method"]](**settings)
     target = spec["target"]
-    if (
+    peak = (
         target["kind"] == "peak_current"
         or target.get("secondary", {}).get("kind") == "peak_current"
+    )
+    if (
+        peak
+        and isinstance(method, LinearSweepVoltammetrySettings)
+        and (method.end_potential_v > method.begin_potential_v)
+        != (target["branch"] == "increasing")
     ):
-        if isinstance(method, LinearSweepVoltammetrySettings) and (
-            method.end_potential_v > method.begin_potential_v
-        ) != (target["branch"] == "increasing"):
-            raise ValueError("Peak direction does not match the LSV sweep")
+        raise ValueError("Peak direction does not match the LSV sweep")
     if target["kind"] == "current_at_potential":
         bounds = (
             [
@@ -450,6 +458,18 @@ def record(engine, state):
         loaded = engine.experiment.load_saved_experiment_measurement(
             run=run, measurement=measurement
         )
+        limit = state["spec"].get("qc_current_ua", 0)
+        if limit and any(
+            abs(current) > limit
+            for curve in loaded.series
+            for current in curve.currents_ua
+        ):
+            active["qc"] = f"Absolute current exceeded {limit:g} µA"
+            active["mixture_id"] = run.mixture_id
+            raise ValueError(
+                active["qc"]
+                + ". Inspect the saved trace before excluding this run. No model update."
+            )
         score, vector = score_trace(
             loaded.series, plan.measurement_settings, state["spec"]["target"]
         )

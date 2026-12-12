@@ -346,7 +346,9 @@ class FractionInput(NumericInput):
     def __init__(self, value=0.1):
         super().__init__()
         self.setRange(0, 1)
-        self.setDecimals(6)
+        # BO repeats may have an exact sum constraint with fixed water.
+        # Keep full precision internally even when displayed percentages are short.
+        self.setDecimals(14)
         self.setSingleStep(0.01)
         self.setValue(value)
         self.setKeyboardTracking(False)
