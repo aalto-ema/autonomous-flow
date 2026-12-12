@@ -710,6 +710,7 @@ class MainWindow(QMainWindow):
             self.configuration is not None
             and self.configuration.revision != config.revision
         )
+        previous_sources = self.recipe_sources()
         self.configuration = config
         self.stocks = stocks
         self.substances = substances
@@ -725,11 +726,12 @@ class MainWindow(QMainWindow):
         self.source_hint.setText(
             f"Saved · {enabled_count} enabled stock(s) available in Experiments. Water fills the remaining mixture volume."
         )
-        if changed_revision:
-            for row in range(self.queue.rowCount()):
-                for col in range(1, self.queue.columnCount()):
-                    self.queue.removeCellWidget(row, col)
         self.update_queue_columns()
+        if changed_revision and previous_sources != self.recipe_sources():
+            self.message.setText(
+                "Sources changed. Check every recipe before running. "
+                "New stock assignments start at zero."
+            )
         self.update_buttons()
 
     def source_changed(self, *args):
@@ -1229,14 +1231,19 @@ class MainWindow(QMainWindow):
                 )
                 item = self.queue.item(r, 0)
                 if item:
-                    composition = (
-                        ", ".join(
-                            f"{self.assigned_stock_name(entry)} {cast(QDoubleSpinBox, self.queue.cellWidget(r, col)).value():.1%}"
-                            for col, entry in enumerate(self.variable_stocks, 1)
-                            if self.queue.cellWidget(r, col) is not None
-                        )
-                        or "water only"
-                    )
+                    parts = [
+                        f"{self.assigned_stock_name(e)} {e.locked_fraction:.1%} fixed"
+                        for e in self.configuration.entries
+                        if e.enabled and e.source_config_key != "water"
+                        and e.locked_fraction is not None
+                    ]
+                    for col, entry in enumerate(self.variable_stocks, 1):
+                        widget = self.queue.cellWidget(r, col)
+                        if isinstance(widget, QDoubleSpinBox):
+                            parts.append(f"{self.assigned_stock_name(entry)} {widget.value():.1%}")
+                    if parts and total < 1:
+                        parts.append(f"Water {1 - total:.1%}")
+                    composition = ", ".join(parts) or "water only"
                     description = f"{condition_summary(row_settings(self, r))} · {composition} · {self.workflow.currentText()} · {self.count.value() if self.workflow.currentIndex() == 0 else 1} measurements"
                     item.setToolTip(description)
                     if item.text() == item.data(Qt.ItemDataRole.UserRole):
@@ -1297,7 +1304,7 @@ class MainWindow(QMainWindow):
     def update_queue_columns(self):
         if self.configuration is None:
             return
-        self.invalidate_plan()
+        old = [(e.selector_port, e.source_stock_id) for e in self.variable_stocks]
         self.variable_stocks = [
             e
             for e in self.configuration.entries
@@ -1305,6 +1312,15 @@ class MainWindow(QMainWindow):
             and e.source_config_key != "water"
             and e.locked_fraction is None
         ]
+        current = [(e.selector_port, e.source_stock_id) for e in self.variable_stocks]
+        saved = {}
+        if current != old:
+            for row in range(self.queue.rowCount()):
+                for col, key in enumerate(old, 1):
+                    widget = self.queue.cellWidget(row, col)
+                    if isinstance(widget, QDoubleSpinBox):
+                        saved[row, key] = widget.value()
+                        self.queue.removeCellWidget(row, col)
         self.queue.setColumnCount(1 + len(self.variable_stocks))
         self.queue.setHorizontalHeaderLabels(
             ["Experiment name"]
@@ -1312,9 +1328,15 @@ class MainWindow(QMainWindow):
         )
         for r in range(self.queue.rowCount()):
             self.fill_queue(r)
+            if current != old:
+                for col, key in enumerate(current, 1):
+                    field = cast(QDoubleSpinBox, self.queue.cellWidget(r, col))
+                    field.blockSignals(True)
+                    field.setValue(saved.get((r, key), 0.0))
+                    field.blockSignals(False)
         if not self.queue.rowCount():
             self.add_queue()
-        self.update_fraction_note()
+        self.invalidate_plan()
 
     def fill_queue(self, row):
         for col in range(1, self.queue.columnCount()):
@@ -1342,6 +1364,7 @@ class MainWindow(QMainWindow):
     def remove_queue(self):
         if self.queue.currentRow() >= 0:
             row = self.queue.currentRow()
+            self.removed_sources = self.recipe_sources()
             self.removed_recipe = (
                 cast(QTableWidgetItem, self.queue.item(row, 0)).text(),
                 [
@@ -1402,6 +1425,9 @@ class MainWindow(QMainWindow):
 
     def undo_queue(self):
         removed = getattr(self, "removed_recipe", None)
+        if removed and self.removed_sources != self.recipe_sources():
+            self.message.setText("Cannot undo this removal. Stock assignments or fixed fractions changed.")
+            return
         if removed and len(removed[1]) == len(self.variable_stocks):
             self.append_recipe(*removed)
             self.removed_recipe = None

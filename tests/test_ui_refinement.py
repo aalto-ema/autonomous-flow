@@ -335,6 +335,13 @@ class InterfaceRefinementTests(unittest.TestCase):
                 self.assertEqual(
                     window.queue.horizontalHeaderItem(1).text(), "Demo 10 mM (%)"
                 )
+                window.queue.cellWidget(0, 1).setValue(0.37)
+                window.save_sources()
+                self.wait(lambda: not window.pending)
+                self.assertAlmostEqual(window.queue.cellWidget(0, 1).value(), 0.37)
+                window.queue.selectRow(0)
+                window.duplicate_queue()
+                window.remove_queue()
                 selector = window.source_widgets[1][1]
                 selector.setCurrentIndex(selector.findData(replacement))
                 window.save_sources()
@@ -344,6 +351,17 @@ class InterfaceRefinementTests(unittest.TestCase):
                     window.queue.horizontalHeaderItem(1).text(), f"{name} (%)"
                 )
                 self.assertIn(name, window.queue.item(0, 0).text())
+                self.assertEqual(window.queue.cellWidget(0, 1).value(), 0)
+                window.undo_queue()
+                self.assertEqual(window.queue.rowCount(), 1)
+                config = window.configuration
+                window.configuration = replace(config, entries=tuple(
+                    replace(e, locked_fraction=0.25) if e.selector_port == 1 else e
+                    for e in config.entries
+                ))
+                window.update_queue_columns()
+                self.assertIn("25.0% fixed", window.queue.item(0, 0).text())
+                self.assertNotIn("water only", window.queue.item(0, 0).text())
                 before = window.navigation.isVisible()
                 window.toggle_sidebar()
                 self.assertNotEqual(window.navigation.isVisible(), before)
