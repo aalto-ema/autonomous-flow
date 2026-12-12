@@ -48,6 +48,7 @@ READ_ONLY = frozenset(
         "snapshot",
         "campaign_status",
         "calibration_profile",
+        "preflight",
         "source_fraction_for_concentration",
         "source_line_state_editable",
         "source_setup_identity",
@@ -609,6 +610,11 @@ class ExperimentEngine:
             self._operation = None
             self._admission.release()
 
+    def preflight(self, *, plans):
+        from engine.preflight import rehearse
+
+        return rehearse(self, plans)
+
     def validate_transfer_plan(self, plan):
         from fluidics.runze_fluidics import validate_minimum_strokes
 
@@ -617,6 +623,8 @@ class ExperimentEngine:
             self.runze.syringe_capacity_ml,
             self.minimum_stroke_ml,
         )
+
+        self.preflight(plans=(plan,))
 
     def check_recipe_allowances(self, plans):
         remaining = self.repository.current_recipe_allowances()
@@ -716,7 +724,7 @@ class ExperimentEngine:
 
         return run(self, spec, resume=resume, finish_current=finish_current)
 
-    def run_queue(self, *, plans=None, resume=False, _preserve_signals=False):
+    def run_queue(self, *, plans=None, resume=False, _preserve_signals=False, waste_space_ml=None):
         if self._abort.is_set():
             raise RuntimeError("Queue cancelled before starting")
         if resume:
@@ -728,6 +736,10 @@ class ExperimentEngine:
             for plan in plans:
                 self.validate_transfer_plan(plan)
             self.check_recipe_allowances(plans)
+            if waste_space_ml is not None:
+                required = self.preflight(plans=plans)["waste_ml"]
+                if not waste_space_ml >= required:
+                    raise ValueError(f"Reserve {required:.2f} mL plus margin in waste before starting")
             self.experiment.start_manual_play(plans=plans)
         while not self._abort.is_set():
             if self._pause.is_set():

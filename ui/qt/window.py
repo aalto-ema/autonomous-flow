@@ -1131,6 +1131,12 @@ class MainWindow(QMainWindow):
         )
         row = QHBoxLayout()
         layout.addLayout(row)
+        row.addWidget(QLabel("Free waste space"))
+        self.free_waste = number(0, 0, 100000, 1, " mL")
+        self.free_waste.setSpecialValueText("Unchecked")
+        self.free_waste.setAccessibleName("Free waste capacity in millilitres")
+        self.free_waste.setToolTip("Optional. Measure remaining usable space after reserving a safety margin.")
+        row.addWidget(self.free_waste)
         self.start = self.button(
             "Start reviewed queue", lambda: self.start_queue(False), primary=True
         )
@@ -1690,7 +1696,7 @@ class MainWindow(QMainWindow):
                     requests=requests, protocol=protocol
                 ),
                 lambda plans: (
-                    self.show_plan(plans)
+                    self.review_budget(plans, revision)
                     if revision == self.draft_revision
                     else self.message.setText("Inputs changed. Review again.")
                 ),
@@ -1698,7 +1704,14 @@ class MainWindow(QMainWindow):
 
         self.run("estimate-plan", estimate, estimated)
 
-    def show_plan(self, plans):
+    def review_budget(self, plans, revision):
+        self.run(
+            "command-preflight",
+            lambda: self.client.engine.preflight(plans=plans),
+            lambda budget: self.show_plan(plans, budget) if revision == self.draft_revision else None,
+        )
+
+    def show_plan(self, plans, budget=None):
         self.go(2)
         self.experiment_tabs.setCurrentIndex(2)
         self.plans = plans
@@ -1733,13 +1746,28 @@ class MainWindow(QMainWindow):
         self.plan_summary.setText(
             f"{len(plans)} experiment(s), {sum(p.total_mixture_volume_ml for p in plans):.3f} mL requested mixture total. Commanded volumes are nominal step conversions; delivery requires physical calibration. Priming and cleanup use additional liquid."
         )
+        if budget:
+            names = {s.source_config_key: self.assigned_stock_name(s) for s in plans[0].sources}
+            sources = " · ".join(f"{names.get(k, k)} {v:.2f} mL" for k, v in budget["draws"].items())
+            calibration = budget["calibration"].get("verified_at", "Nominal syringe, no verification recorded")
+            notice = (f"Inspect unknown source lines on ports {budget['unknown']} before priming."
+                      if budget["unknown"] else "Stroke and route checks passed.")
+            self.plan_summary.setText(
+                f"{len(plans)} experiments · {budget['moves']} moves · {budget['seconds']/60:.1f} min nominal, excluding valve and communication delays\n"
+                f"Estimated draw including priming and rinses · {sources}\n"
+                f"Allow at least {budget['waste_ml']:.2f} mL waste capacity plus margin. "
+                f"Peak syringe fill {budget['peak_ml']:.3f} / {budget['capacity_ml']:.3f} mL.\n"
+                f"{calibration} · {notice}"
+            )
         self.stage_index.setMaximum(max(1, len(plans)))
         if plans:
             self.protocol_preview.show_plan(plans[0])
         self.update_buttons()
 
     def start_queue(self, resume):
-        kwargs = {"resume": True} if resume else {"plans": self.plans}
+        kwargs = {"resume": True} if resume else {
+            "plans": self.plans, "waste_space_ml": self.free_waste.value() or None
+        }
         self.go(3)
         self.call(
             "engine",
