@@ -130,3 +130,19 @@ class CampaignControlTests(unittest.TestCase):
         spec["target"] = dict(kind="ca_window", start_s=1, end_s=4)
         with self.assertRaisesRegex(ValueError, "cover"):
             self.engine.invoke("engine", "run_campaign", kwargs={"spec": spec})
+
+    def test_abort_between_steps_latches_and_ends_queue(self):
+        engine = self.engine
+        seen = []
+
+        def observe(name, target, status):
+            if status == "completed" and not seen:
+                seen.append(engine.invoke("engine", "abort"))
+
+        engine.runze.set_step_observer(observe)
+        with self.assertRaises(RuntimeError):
+            engine.invoke("engine", "run_campaign", kwargs={"spec": campaign_spec()})
+        self.assertTrue(seen[0].runze_stop_requested)
+        self.assertEqual(len(engine.runze._syringe.trace), 0)
+        self.assertEqual(engine.campaign_status()["status"], "stopped")
+        self.assertEqual(engine.experiment.snapshot.manual_play_state, "inactive")

@@ -68,6 +68,7 @@ class RunzeController:
         self._active_sequence_stoppable = False
 
         self._stop_requested = threading.Event()
+        self.command_cancelled = threading.Event()
         self._sequence_condition = threading.Condition(self._state_lock)
         self._sequence_pause_requested = False
         self._sequence_paused = False
@@ -415,6 +416,10 @@ class RunzeController:
             if target == "sv07m":
                 return self.emergency_stop_sv07m()
 
+            if self._active_sequence_stoppable:
+                self._stop_requested.set()
+                self._sequence_condition.notify_all()
+                return True
             raise RuntimeError("No Runze device is currently moving")
 
     def request_sequence_stop(self) -> bool:
@@ -893,7 +898,8 @@ class RunzeController:
             try:
                 action(syringe, selector)
             except Exception:
-                self._stop_requested.clear()
+                # A failed device acknowledgement must still cancel later steps.
+                self._sequence_condition.notify_all()
                 raise
 
             logger.warning("Stop command sent to %s", target)
@@ -911,6 +917,7 @@ class RunzeController:
         requires_known_status: bool = True,
     ) -> tuple[SY01B, SV07M]:
         with self._state_lock:
+            self._check_cancelled()
             if self._active_operation is not None:
                 raise RuntimeError(
                     f"Cannot start operation {operation}; "
@@ -1077,6 +1084,7 @@ class RunzeController:
                     )
             try:
                 self._notify_before_physical_operation(operation)
+                self._check_cancelled()
                 action(syringe, selector)
 
                 if self._stop_requested.is_set():
@@ -1106,6 +1114,10 @@ class RunzeController:
 
         finally:
             self._end_operation()
+
+    def _check_cancelled(self):
+        if self.command_cancelled.is_set() or self._stop_requested.is_set():
+            raise OperationStoppedError("Movement cancelled by stop request")
 
     def _wait_at_sequence_boundary_locked(
         self, *, operation: str, boundary: str
@@ -1169,6 +1181,7 @@ class RunzeController:
 
         self._notify_step(name, target, "started")
         try:
+            self._check_cancelled()
             action()
 
         except Exception as error:

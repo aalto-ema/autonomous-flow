@@ -1570,6 +1570,8 @@ class ExperimentController:
             state="preparing_mixture", operation="preparing experiment mixture"
         )
         try:
+            self._require_plan_current(plan)
+            self._require_plan_sources_primed(plan)
             self._mark_operation_started("preparing experiment mixture", plan=plan)
             prepared = self._prepare_mixture(plan=plan)
         except BaseException as error:
@@ -1992,7 +1994,6 @@ class ExperimentController:
         if (
             self.runze_controller.connected
             and self.runze_controller.busy
-            and self.runze_controller.active_target is not None
         ):
             try:
                 runze_stop_requested = self.runze_controller.emergency_stop_active()

@@ -172,7 +172,7 @@ class CampaignPage(QWidget):
             ("Resume campaign", self.resume),
             ("Pause", lambda: self.w.call("engine", "request_pause")),
             ("Finish current and stop", self.finish_and_stop),
-            ("Stop immediately", lambda: self.w.call("engine", "abort")),
+            ("Stop immediately", self.w.stop_instruments),
         ]:
             button = QPushButton(label)
             button.clicked.connect(action)

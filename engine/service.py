@@ -128,6 +128,7 @@ class ExperimentEngine:
         )
         self._device_leases = {}
         self._admission = threading.Lock()
+        self._signal_lock = threading.Lock()
         self._operation = None
         self._error = None
         self._campaign_stop = threading.Event()
@@ -170,6 +171,7 @@ class ExperimentEngine:
                 self.root / "measurements", instrument
             ),
         )
+        self.runze.command_cancelled = self.emstat.command_cancelled = self._abort
         self.experiment = ExperimentController(
             runze_controller=self.runze,
             emstat_controller=self.emstat,
@@ -498,8 +500,14 @@ class ExperimentEngine:
             raise ValueError(
                 "Finish calibration: move OUT to waste and run the purge in Setup → Calibration before experiments or configuration changes"
             )
-        if not self._admission.acquire(blocking=False):
-            raise RuntimeError("Another operation is running; pause or stop it first")
+        # Reset only on admission, never inside a nested queue or after
+        # publishing 'started'. A stop covers every stage of this command.
+        with self._signal_lock:
+            if not self._admission.acquire(blocking=False):
+                raise RuntimeError("Another operation is running; pause or stop it first")
+            self._abort.clear()
+            self._pause.clear()
+            self._campaign_stop.clear()
         if not name.startswith("calibration_"):
             self._calibration.prepared = None
         self._operation = name.replace("_", " ")
@@ -669,8 +677,9 @@ class ExperimentEngine:
         return True
 
     def abort(self):
-        self._abort.set()
-        self._pause.set()
+        with self._signal_lock:
+            self._abort.set()
+            self._pause.set()
         result = self.experiment.emergency_stop()
         # A paused campaign has no running loop to record the stop itself.
         if self._admission.acquire(blocking=False):
@@ -708,9 +717,8 @@ class ExperimentEngine:
         return run(self, spec, resume=resume, finish_current=finish_current)
 
     def run_queue(self, *, plans=None, resume=False, _preserve_signals=False):
-        if not _preserve_signals:
-            self._pause.clear()
-            self._abort.clear()
+        if self._abort.is_set():
+            raise RuntimeError("Queue cancelled before starting")
         if resume:
             if not self.experiment.resume_manual_play():
                 raise RuntimeError("No paused queue can be resumed")
@@ -755,6 +763,8 @@ class ExperimentEngine:
             except BaseException:
                 self.experiment.deactivate_manual_play_after_failure()
                 raise
+        if self._abort.is_set():
+            self.experiment.deactivate_manual_play_after_failure()
         return self.experiment.snapshot
 
     def recover_instrument(self, *, verified_stopped=False):

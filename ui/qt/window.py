@@ -2947,12 +2947,12 @@ class MainWindow(QMainWindow):
         def stopped(result):
             details = list(result.errors)
             if result.runze_stop_requested:
-                details.append("Runze stop requested")
+                details.append("Runze cancellation requested")
             if result.emstat_abort_requested:
                 details.append("EmStat abort requested")
             self.stop_notice.setText(
-                ". ".join(details or ["No active device acknowledged a stop"])
-                + ". Inspect instrument state."
+                ". ".join(details or ["Stop latched. No device motion acknowledged"])
+                + ". Verify physical stop and inspect lines before recovery."
             )
             self.go(5)
 

@@ -127,6 +127,9 @@ class EmStatController:
         measurements_directory: str | Path | None = None,
         session_repository: EmStatSessionRepository | None = None,
     ) -> None:
+        from threading import Event
+
+        self.command_cancelled = Event()
         self._emstat = emstat
         self._step_observer: Callable[[str, str, str], None] | None = None
 
@@ -503,6 +506,8 @@ class EmStatController:
 
         try:
             self._notify_step(measurement_type, "started")
+            if self.command_cancelled.is_set():
+                raise RuntimeError("Measurement cancelled before acquisition")
             measurement = action(measurement_id)
             self._reconcile_measurement_series(
                 measurement_id=measurement_id,
@@ -608,6 +613,9 @@ class EmStatController:
             self._command_started_measurement_id = measurement_id
             self._measurement_condition.notify_all()
 
+        if self.command_cancelled.is_set():
+            self.abort_measurement()
+            return
         if on_command_started is not None:
             on_command_started(measurement_id)
 

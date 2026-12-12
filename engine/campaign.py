@@ -409,11 +409,8 @@ def run(engine, spec=None, *, resume=False, finish_current=False):
             "message": "Starting a fresh campaign; no historical observations are used.",
         }
         save(engine, state)
-    engine._campaign_stop.clear()
     if finish_current:
         engine._campaign_stop.set()
-    engine._pause.clear()
-    engine._abort.clear()
     try:
         if (
             state["spec"]["source_revision"]
