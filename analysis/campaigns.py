@@ -34,13 +34,28 @@ def normalize(values, variables):
     return (np.asarray(values) - low) / span
 
 
-def rank_candidates(variables, records, *, seed, mode, initial):
+def rank_candidates(variables, records, *, seed, mode, initial, fraction_budget=None, exact=False):
     if mode not in MODES:
         raise ValueError("Choose hotspot, screening or balanced acquisition.")
     rng = np.random.default_rng(seed)
     low = np.array([v["low"] for v in variables])
     high = np.array([v["high"] for v in variables])
     candidates = rng.uniform(low, high, size=(512, len(variables)))
+    indices = [i for i, v in enumerate(variables) if v.get("key", "").startswith("fraction:")]
+    if fraction_budget is not None and indices:
+        # Draw on the bounded simplex. Randomize the dependent stock to
+        # avoid always putting the residual on the same component.
+        for point in candidates:
+            left = float(fraction_budget)
+            order = rng.permutation(indices)
+            for k, i in enumerate(order):
+                tail = order[k + 1:]
+                lo = max(low[i], left - high[tail].sum()) if exact else low[i]
+                hi = min(high[i], left - low[tail].sum())
+                if hi < lo - 1e-10:
+                    raise ValueError("Stock bounds cannot satisfy the remaining mixture percentage")
+                point[i] = np.clip(rng.uniform(lo, max(lo, hi)), low[i], high[i])
+                left -= point[i]
     for i, var in enumerate(variables):
         if var.get("integer"):
             candidates[:, i] = np.clip(

@@ -152,6 +152,7 @@ def build_setup(w):
         pace.addItem("10% speed · slow walkthrough", "slow")
         pace.addItem("5% speed · very slow walkthrough", "very_slow")
         pace.addItem("100% speed · previous pacing", "realistic")
+        pace.addItem("Nominal pump and measurement timing", "nominal")
         pace.addItem("Fast walkthrough", "fast")
         pace.setCurrentIndex(max(0, pace.findData(w.client.engine.simulation_speed)))
         sim.addWidget(pace)
@@ -180,6 +181,10 @@ def build_setup(w):
         sim.addWidget(
             w.button("Load water-only example", lambda: w.simulation_example())
         )
+        sim.addWidget(w.button("Arm interrupted measurement", lambda: w.call(
+            "engine", "configure_simulation", {"speed": pace.currentData(), "fail_next_measurement": True}
+        )))
+        sim.addWidget(w.button("Load synthetic optimization example", lambda: w.simulation_example(control=True)))
         sim.addStretch()
     layout.addWidget(w.button("Continue to experiments", lambda: w.go(2), control=True))
 

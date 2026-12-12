@@ -221,12 +221,13 @@ class ExperimentEngine:
             if c.substance_id != water_id
         ]
 
-    def configure_simulation(self, *, speed="realistic", fail_next_transfer=False):
+    def configure_simulation(self, *, speed="realistic", fail_next_transfer=False, fail_next_measurement=False):
         if not self.simulation:
             raise ValueError("Simulation controls cannot change real instruments.")
         pacing = {
             "fast": (0.002, 0.005),
             "realistic": (0.45, 0.08),
+            "nominal": (0, 0),
             "slow": (4.5, 0.8),
             "very_slow": (9.0, 1.6),
         }
@@ -236,11 +237,14 @@ class ExperimentEngine:
 
         os.environ["AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S"] = str(pacing[speed][0])
         os.environ["AUTONOMOUS_FLOW_SIMULATION_POINT_DELAY_S"] = str(pacing[speed][1])
+        os.environ["AUTONOMOUS_FLOW_NOMINAL_TIMING"] = "1" if speed == "nominal" else "0"
         self.simulation_speed = speed
         pace_file = self.root / "simulation-pacing.json"
         temporary = pace_file.with_suffix(".tmp")
         temporary.write_text(json.dumps({"speed": speed}))
         temporary.replace(pace_file)
+        if fail_next_measurement:
+            self.instrument.fail_next_measurement = True
         if fail_next_transfer:
             if not self.runze.connected:
                 raise ValueError("Connect the simulated pump before arming a failure.")
@@ -252,7 +256,7 @@ class ExperimentEngine:
             syringe.fail_next = True
         return True
 
-    def prepare_simulation_example(self):
+    def prepare_simulation_example(self, *, control=False):
         if not self.simulation:
             raise ValueError("Examples can initialise bottles only in Simulation mode.")
         if self.experiment.snapshot.workflow_phase not in {
@@ -269,6 +273,9 @@ class ExperimentEngine:
             raise ValueError(
                 "Resume and finish the existing campaign before loading an example."
             )
+        nonwater = [p for p in self.plumbing.liquid_sources if p.key != "water"]
+        if control and not nonwater:
+            raise ValueError("Add a simulated stock port in Setup first")
         self.experiment._reset_idle_simulation_workflow()
         if not self.runze.connected:
             self.runze.connect(port="simulation")
@@ -280,8 +287,20 @@ class ExperimentEngine:
             self.experiment.set_source_line_state(
                 selector_port=port.number, status="air_filled"
             )
+        stock = substance = None
+        if control:
+            from storage.experiment_repository import SourceStockComponentInput
+
+            substance = self.repository.find_or_create_substance(
+                key="synthetic_bo_control", label="Synthetic BO control"
+            )
+            stock = self.repository.create_source_stock(
+                components=[SourceStockComponentInput(substance, 0.001)]
+            )
         self.experiment.replace_source_configuration(
             entries=tuple(
+                SourceConfigurationEntry(p.number, p.key, stock, True, control_substance_id=substance)
+                if control and p == nonwater[0] else
                 SourceConfigurationEntry(p.number, p.key, None, p.key == "water")
                 for p in self.plumbing.liquid_sources
             ),

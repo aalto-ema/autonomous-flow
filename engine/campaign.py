@@ -149,6 +149,14 @@ def validate(engine, spec):
     )
     if fixed + lower > 1 + 1e-10:
         raise ValueError("Minimum fractions plus fixed components exceed 100%.")
+    exact = any(e.enabled and e.source_config_key == "water" and e.locked_fraction is not None
+                for e in configuration.entries)
+    budget = 1 - fixed - sum(value for key, value in fractions.items() if f"fraction:{key}" not in keys)
+    upper = sum(v["high"] for v in spec["variables"] if v["key"].startswith("fraction:"))
+    if exact and upper < budget - 1e-10:
+        raise ValueError("Maximum stock fractions cannot fill the mixture with fixed water")
+    spec["fraction_budget"] = budget
+    spec["exact_fractions"] = exact
     spec["fixed_fraction"] = fixed
     spec["source_revision"] = configuration.revision
     spec["target"]["version"] = TARGET_VERSION
@@ -244,6 +252,8 @@ def choose(engine, state):
         seed=spec["seed"] + len(state["records"]),
         mode=spec["mode"],
         initial=initial,
+        fraction_budget=spec.get("fraction_budget"),
+        exact=spec.get("exact_fractions", False),
     ):
         try:
             name = f"BO {state['id']} · {len(state['records']) + len(state.get('excluded', [])) + 1}"
@@ -366,6 +376,8 @@ def run(engine, spec=None, *, resume=False, finish_current=False):
             "Connect both the pump and electrochemical instrument before starting or resuming a campaign."
         )
     old = load(engine)
+    if not resume and engine.experiment.snapshot.manual_play_state != "inactive":
+        raise ValueError("Resume or discard the paused queue before starting a campaign")
     if resume:
         if not old or old["status"] == "completed":
             raise ValueError("There is no resumable campaign.")

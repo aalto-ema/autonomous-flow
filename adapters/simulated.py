@@ -69,6 +69,11 @@ def simulated_current(settings, x, direction, solution, *, time_s=0, scan=0):
         else 0.35 * direction * rate / 0.1
     )
     for label, concentration in solution:
+        if label == "Synthetic BO control" and ca:
+            # Positive control at 60% of a 1 mM stock and 0.45 V.
+            distance = ((concentration / 0.001 - 0.6) / 0.21) ** 2 + ((potential - 0.45) / 0.14) ** 2
+            current += 12 * math.exp(-distance) / math.sqrt(time_s + 0.05)
+            continue
         signature = int.from_bytes(hashlib.sha256(label.encode()).digest()[:2], "big")
         midpoint = -0.12 + 0.24 * (signature / 65535)
         amplitude = max(0, concentration) / 0.001 * (7 + signature % 5)
@@ -135,9 +140,12 @@ class SimulatedSyringe(SY01B):
             raise RuntimeError("Simulated serial failure after partial movement")
         self.trace.append((self.position, position, self.valve_state, self.rpm))
         self.position = position
-        if self._stopped.wait(
-            simulation_delay("AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S", 0.002)
-        ):
+        delay = simulation_delay("AUTONOMOUS_FLOW_SIMULATION_STEP_DELAY_S", 0.002)
+        if os.environ.get("AUTONOMOUS_FLOW_NOMINAL_TIMING") == "1":
+            delay = self.estimated_move_duration_s_from_steps(
+                abs(self.trace[-1][0] - position), rpm=self.rpm
+            )
+        if self._stopped.wait(delay):
             raise RuntimeError(
                 "Simulated transfer stopped; inspect simulated liquid state"
             )
@@ -199,6 +207,7 @@ class SimulatedRunzeController(RunzeController):
 
 class SimulatedEmStat(EmStat4S):
     def __init__(self):
+        self.fail_next_measurement = False
         self.solution_provider = lambda: [("Demonstration redox couple", 0.001)]
         self._connected = False
         self._active = False
@@ -281,6 +290,9 @@ class SimulatedEmStat(EmStat4S):
             )
             solution = tuple(self.solution_provider())
             points = simulation_axis(settings)
+            nominal = os.environ.get("AUTONOMOUS_FLOW_NOMINAL_TIMING") == "1"
+            if nominal and self._stop.wait(settings.equilibration_time_s + settings.conditioning_time_s):
+                raise MeasurementAbortedError(None, measurement_type=kind)
             for scan in range(count):
                 xs = []
                 ys = []
@@ -292,6 +304,9 @@ class SimulatedEmStat(EmStat4S):
                         * 41
                         / max(41, len(points))
                     )
+                    if nominal:
+                        delay = (0 if not xs else abs(x - xs[-1]) /
+                                 (1 if ca else settings.scan_rate_v_per_s))
                     if self._stop.wait(delay):
                         raise MeasurementAbortedError(None, measurement_type=kind)
                     y = simulated_current(
@@ -302,6 +317,9 @@ class SimulatedEmStat(EmStat4S):
                         time_s=x if ca else 0,
                         scan=scan,
                     )
+                    if self.fail_next_measurement and len(xs) >= len(points) // 2:
+                        self.fail_next_measurement = False
+                        raise RuntimeError("Simulated acquisition interrupted during measurement")
                     xs.append(x)
                     ys.append(y)
                     if on_data:

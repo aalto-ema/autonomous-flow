@@ -1217,6 +1217,8 @@ class ExperimentController:
             cleanup_settings=cleanup_settings,
             workflow_kind=workflow_kind,
         )
+        if self.snapshot.manual_play_state != "inactive":
+            raise RuntimeError("Resume or discard the paused queue before planning")
         self._require_no_prepared_mixture("estimate another experiment protocol")
         self._acquire_operation(state="planning", operation="estimating protocol")
         try:
@@ -1277,6 +1279,8 @@ class ExperimentController:
         ):
             raise TypeError("requests must contain ManualExperimentPlanRequest values")
 
+        if self.snapshot.manual_play_state != "inactive":
+            raise RuntimeError("Resume or discard the paused queue before planning")
         self._require_no_prepared_mixture("build another experiment plan")
         self._acquire_operation(
             state="planning", operation="planning manual experiment sequence"
@@ -1389,6 +1393,8 @@ class ExperimentController:
 
         with self._state_lock:
             sequence = self._manual_play_sequence
+            if sequence is not None and sequence.state != "inactive":
+                raise RuntimeError("Resume or discard the paused queue first")
             if sequence is None or sequence.plans != requested_plans:
                 sequence = _ManualPlaySequence(plans=requested_plans)
                 self._manual_play_sequence = sequence

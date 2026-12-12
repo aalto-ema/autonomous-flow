@@ -378,6 +378,16 @@ class CampaignPage(QWidget):
             raise ValueError(
                 "Bottle configuration changed. Reload setup before starting."
             )
+        current = self.w.protocol_parameters()
+        settings = asdict(current.pop("measurement_settings"))
+        current["cleanup_settings"] = asdict(current["cleanup_settings"])
+        fractions = {str(e.source_stock_id): self.w.queue.cellWidget(0, c).value()
+                     for c, e in enumerate(self.w.variable_stocks, 1) if self.w.queue.rowCount()}
+        changed = [key for key, value in (settings | current | fractions).items()
+                   if value != (self.base["settings"] | self.base["protocol"] | self.base["fractions"]).get(key)]
+        if changed or fractions.keys() != self.base["fractions"].keys():
+            raise ValueError("Setup changed. Reload bottles and measurement settings before starting. Check " +
+                             ", ".join(key.replace("_", " ") for key in changed or ["first recipe"]))
         spec = json.loads(json.dumps(self.base))
         spec.update(
             initial_runs=self.initial.value(),
@@ -462,11 +472,12 @@ class CampaignPage(QWidget):
 
     def start(self):
         try:
+            spec = self.spec()
             self.sections.setCurrentIndex(1)
             self.w.call(
                 "engine",
                 "run_campaign",
-                {"spec": self.spec()},
+                {"spec": spec},
                 lambda _: self.finished(),
             )
         except Exception as exc:
@@ -525,6 +536,9 @@ class CampaignPage(QWidget):
             )
         elif state["records"]:
             detail = f"\nBest observed target: {max(r['target'] for r in state['records']):.5g} µA"
+        targets = [r["target"] for r in state["records"]]
+        if len(targets) > 1 and max(targets) - min(targets) < max(1e-9, abs(max(targets)) * 1e-6):
+            detail += "\nFlat response. Check the sample and target window before interpreting an optimum."
         if state["status"] in {"completed", "stopped", "failed"}:
             self.finishing = False
         if self.finishing:

@@ -74,6 +74,12 @@ class CampaignUITests(unittest.TestCase):
                 w.experiment_tabs.setCurrentIndex(3)
                 page = w.campaign_page
                 page.load_setup()
+                potential = w.method.inputs[0]["potential_v"]
+                old = potential.value()
+                potential.setValue(0.81)
+                with self.assertRaisesRegex(ValueError, "Setup changed"):
+                    page.spec()
+                potential.setValue(old)
                 page.ca_target.setCurrentIndex(1)
                 self.assertTrue(page.ca_duration.isHidden())
                 self.assertTrue(page.target_potential.isHidden())

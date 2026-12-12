@@ -554,6 +554,7 @@ class MainWindow(QMainWindow):
                 example,
                 "Load a water-only example, review it and watch the same protocol used by the instruments. Generated data stays in this simulation workspace.",
             )
+            example.addWidget(self.button("Try a synthetic BO campaign", lambda: self.simulation_example(control=True)))
             example.addWidget(
                 self.button(
                     "Load simulation example",
@@ -727,7 +728,14 @@ class MainWindow(QMainWindow):
             f"Saved · {enabled_count} enabled stock(s) available in Experiments. Water fills the remaining mixture volume."
         )
         self.update_queue_columns()
-        if changed_revision and previous_sources != self.recipe_sources():
+        if getattr(self, "_control_demo", False) and self.variable_stocks:
+            self._control_demo = False
+            cast(QDoubleSpinBox, self.queue.cellWidget(0, 1)).setValue(0.6)
+            self.method.inputs[0]["potential_v"].setValue(0.45)
+            self.campaign_page.load_setup()
+            self.experiment_tabs.setCurrentWidget(self.campaign_page)
+            self.message.setText("Synthetic CA control loaded. Expected maximum near 60% stock at 0.45 V.")
+        elif changed_revision and previous_sources != self.recipe_sources():
             self.message.setText(
                 "Sources changed. Check every recipe before running. "
                 "New stock assignments start at zero."
@@ -1443,12 +1451,13 @@ class MainWindow(QMainWindow):
 
         create_series(self)
 
-    def simulation_example(self, method=0):
+    def simulation_example(self, method=0, *, control=False):
         if not self.client.info["simulation"]:
             self.message.setText("Switch to Simulation to load example bottles.")
             return
 
         def ready(_):
+            self._control_demo = control
             self.reload_sources()
             self.method.kind.setCurrentIndex(method)
             self.workflow.setCurrentIndex(0)
@@ -1479,12 +1488,12 @@ class MainWindow(QMainWindow):
                     "experiment",
                     "acknowledge_experiment_recovery",
                     callback=lambda _: self.call(
-                        "engine", "prepare_simulation_example", callback=ready
+                        "engine", "prepare_simulation_example", {"control": control}, callback=ready
                     ),
                 )
             return
 
-        self.call("engine", "prepare_simulation_example", callback=ready)
+        self.call("engine", "prepare_simulation_example", {"control": control}, callback=ready)
 
     def append_recipe(self, name, values, conditions=None):
         self.add_queue()
@@ -2994,7 +3003,8 @@ class MainWindow(QMainWindow):
         self.resume.setEnabled(not s.busy and e.manual_play_state == "paused")
         self.discard.setEnabled(not s.busy and e.manual_play_state == "paused")
         self.plan_button.setEnabled(
-            not s.busy
+            e.manual_play_state == "inactive"
+            and not s.busy
             and not pending_command
             and not self.dirty
             and s.runze_connected
