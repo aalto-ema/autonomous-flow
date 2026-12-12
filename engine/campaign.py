@@ -345,7 +345,7 @@ def record(engine, state):
             )
         )
     state["records"].append(
-        {k: v for k, v in active.items() if k != "plan"}
+        dict(active)
         | {
             "target": sum(values) / len(values),
             "requested_values": active["values"],

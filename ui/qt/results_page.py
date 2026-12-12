@@ -100,6 +100,7 @@ def build_results(w):
     for title, action in (
         ("Export loaded measurement curves (CSV)…", w.export_curve),
         ("Export figure, data and metadata bundle…", w.export_bundle),
+        ("Repeat selected experiment…", w.repeat_result),
         ("Use selected measurement settings in a new draft", w.reuse_method),
         ("Open a standalone measurement session…", w.browse_sessions),
         (

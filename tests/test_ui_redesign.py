@@ -104,6 +104,21 @@ class RedesignTests(unittest.TestCase):
                 window.result_table.selectRow(0)
                 self.wait(lambda: window._last_measurement is not None)
                 self.assertTrue(window.saved_axes.lines)
+                import json
+                import zipfile
+                from PySide6.QtWidgets import QMessageBox
+
+                target = str(Path(directory) / "bundle.zip")
+                with patch("ui.qt.window.QFileDialog.getSaveFileName", return_value=(target, "")):
+                    window.export_bundle()
+                with zipfile.ZipFile(target) as bundle:
+                    info = json.loads(bundle.read("metadata.json"))["experiments"][0]
+                    self.assertIn("resolved_plan", info["mixture"])
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                    window.repeat_result()
+                self.wait(lambda: len(window.plans) == 1)
+                self.assertIn("Repeat", window.plans[0].measurement_name)
+                window.go(4)
                 previous = window._last_measurement
                 window.search.setText("unmatched-query")
                 self.wait(lambda: not window.result_records)

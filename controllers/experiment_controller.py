@@ -469,6 +469,7 @@ class ExperimentController:
         runze_controller: RunzeController,
         emstat_controller: EmStatController,
         repository: ExperimentRepository,
+        provenance: Callable[[], dict] | None = None,
     ) -> None:
         plumbing = runze_controller.plumbing
         if plumbing is None:
@@ -479,6 +480,7 @@ class ExperimentController:
         self.runze_controller = runze_controller
         self.emstat_controller = emstat_controller
         self.repository = repository
+        self._provenance = provenance
         self._plumbing = plumbing
 
         self._operation_lock = threading.Lock()
@@ -3665,6 +3667,9 @@ class ExperimentController:
             if commanded_total > 0
         ]
         return {
+            "resolved_plan": _experiment_plan_to_payload(plan),
+            "plumbing": asdict(self._plumbing),
+            "provenance": self._provenance() if self._provenance else {},
             "commanded_substance_concentrations": [
                 asdict(value)
                 for value in self._plan_substance_concentrations(commanded_sources)

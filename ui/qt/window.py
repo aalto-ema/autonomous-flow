@@ -1959,7 +1959,7 @@ class MainWindow(QMainWindow):
         self.run(
             "results",
             lambda: self.client.experiment.list_saved_experiment_runs(
-                limit=51, offset=offset, include_protocol=False, search=query
+                limit=51, offset=offset, include_protocol=True, search=query
             ),
             ready,
         )
@@ -2297,6 +2297,13 @@ class MainWindow(QMainWindow):
                                     for x, y in zip(series.x_values, series.currents_ua)
                                 )
                     out.writestr("data.csv", stream.getvalue())
+                    from ui.qt.history import provenance
+
+                    selected = [self.result_for_index(i) for i in self.result_table.selectionModel().selectedRows()]
+                    if metric_view:
+                        ids = {row[2] for row in self.metric_rows}
+                        selected = [(r, m) for r, m in selected if m.measurement_id in ids]
+                    metadata["experiments"] = provenance(self.client.root, selected)
                     metadata["simulation"] = self.client.info["simulation"]
                     metadata["volume_provenance"] = (
                         "Commanded values are not measured delivery"
@@ -2305,6 +2312,15 @@ class MainWindow(QMainWindow):
                 os.replace(archive, destination)
             self.message.setText("Exported analysis bundle.")
         except OSError as error:
+            self.message.setText(str(error))
+
+    def repeat_result(self):
+        from ui.qt.history import repeat
+
+        try:
+            run, _ = self.selected_result()
+            repeat(self, run)
+        except (KeyError, ValueError, RuntimeError) as error:
             self.message.setText(str(error))
 
     def reuse_method(self):

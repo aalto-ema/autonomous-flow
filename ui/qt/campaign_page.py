@@ -53,7 +53,14 @@ class CampaignPage(QWidget):
         outer = QVBoxLayout(self)
         self.status = QLabel("No campaign started.")
         self.status.setWordWrap(True)
-        outer.addWidget(self.status)
+        from ui.qt.history import browse
+
+        top = QHBoxLayout()
+        top.addWidget(self.status, 1)
+        archive = QPushButton("Campaign history…")
+        archive.clicked.connect(lambda: browse(self.w))
+        top.addWidget(archive)
+        outer.addLayout(top)
         self.sections = CurrentPageTabs()
         outer.addWidget(self.sections)
         setup = QWidget()

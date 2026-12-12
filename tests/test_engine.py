@@ -74,6 +74,12 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(result.workflow_phase, "ready")
         runs = self.engine.repository.list_saved_experiment_runs()
         self.assertEqual(len(runs), 2)
+        from ui.qt.history import provenance
+        info = provenance(self.engine.root, [(runs[0], runs[0].measurements[0])])[0]
+        self.assertIn("plumbing", info["mixture"])
+        self.assertIn("resolved_plan", info["measurement"])
+        self.assertTrue(info["mixture"]["provenance"]["simulation"])
+        self.assertTrue(info["events"])
         self.assertTrue(all(r.measurements[0].status == "completed" for r in runs))
         self.assertTrue(
             all(r.mixture_context["commanded_total_volume_ml"] > 0 for r in runs)

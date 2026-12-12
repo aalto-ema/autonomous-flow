@@ -177,6 +177,7 @@ class ExperimentEngine:
             runze_controller=self.runze,
             emstat_controller=self.emstat,
             repository=self.repository,
+            provenance=self._provenance,
         )
         from engine.calibration import CalibrationService
 
@@ -209,6 +210,12 @@ class ExperimentEngine:
                     logger.warning(
                         "Invalid saved simulation pacing; using environment defaults"
                     )
+
+    def _provenance(self):
+        from config.instrument_profile import calibration_evidence
+
+        return dict(simulation=self.simulation, calibration=calibration_evidence(self.root),
+                    minimum_stroke_ml=self.minimum_stroke_ml)
 
     def _simulation_solution(self):
         prepared = self.experiment.prepared_mixture
@@ -454,6 +461,18 @@ class ExperimentEngine:
             self._events.append((kind, str(message)))
             self._events = self._events[-500:]
         logger.info("%s: %s", kind, message)
+        if kind in {"abort", "failed", "pause", "stage"} or (
+            kind == "completed" and ("recover" in str(message) or "wash" in str(message))
+        ):
+            from datetime import UTC, datetime
+
+            try:
+                entry = dict(time=datetime.now(UTC).isoformat(), kind=kind, message=str(message),
+                             mixture_id=self.experiment.snapshot.mixture_id)
+                with self._event_lock, (self.root / "workflow-events.jsonl").open("a", encoding="utf-8") as log:
+                    log.write(json.dumps(entry) + "\n")
+            except Exception:
+                logger.warning("Could not save workflow event", exc_info=True)
 
     def events_since(self, cursor=0):
         with self._event_lock:
