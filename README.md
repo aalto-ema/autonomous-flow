@@ -2,6 +2,8 @@
 
 A PySide6 desktop workspace for Runze fluidics and EmStat electrochemical experiments. The experiment engine runs independently of the UI; the PalmSens SDK runs in a separate worker.
 
+**New to the app?** Follow the [illustrated first experiment](docs/getting-started/README.md) or [open the printable A4 guide](docs/getting-started/first-experiment.pdf). Practice water calibration, run a blank and export your first trace before connecting hardware.
+
 ## Install and launch
 
 Use Python 3.12 or newer. In VS Code, select your project `.venv` with **Python: Select Interpreter**, then use its integrated terminal:
@@ -11,7 +13,7 @@ python -m pip install -e .
 python app.py --simulate
 ```
 
-Simulation uses a separate `simulation/` data folder and generated curves. Launch normally and use **Try simulation** in the top bar to switch workspaces when instruments are idle. In simulation, choose **Connect simulated instruments** on Start here, then confirm the virtual line contents on Instruments and sources. Simulation uses the same planning, manual controls, maintenance, acquisition, analysis and export screens. Live measurement shows the commanded plumbing route above the curve, history and event tabs. To open instrument control directly:
+Simulation uses a separate `simulation/` data folder and generated curves. Launch normally and use **Try simulation** in the top bar to switch workspaces when instruments are idle. In simulation, choose **Connect simulated instruments** on **Overview**, then check the virtual line contents in **Setup → Bottles and stocks**. Simulation uses the same planning, manual controls, maintenance, acquisition, analysis and export screens. Live measurement shows the commanded plumbing route above the curve, history and event tabs. To open instrument control directly:
 
 ```sh
 python app.py --hardware
@@ -23,22 +25,21 @@ Real EmStat operations require the .NET runtime matching the installed PyPalmSen
 
 ## First experiment
 
-1. Open **Instruments and sources**, choose a serial device path, and connect the pump and EmStat. Initialize hardware if its status requires it.
-2. Record your prepared stock solutions, assign bottles to selector ports, and save the source assignments. Confirm tube contents after inspecting the real apparatus.
-3. Open **Plan experiments**. Choose CA, CV, or LSV and stopped or continuous flow. Add experiment rows and enter stock fractions from 0 to 1; water balances the recipe.
-4. Review the delivery plan, including requested volume, rounded nominal volume, syringe steps, and stroke count. Start the reviewed queue.
-5. Monitor live curves and the icon-based protocol timeline. Each step shows its liquid, route and status; brief steps remain in the history. The reviewed recipe has a graphical overview, and Help includes the full icon key. **Pause after this stage** preserves a resumable queue. **Stop instruments** requests an immediate abort and may require recovery.
-6. Inspect saved results, objective metrics and raw curves. Reuse a measurement protocol or export a loaded curve as CSV. Follow ordered source maintenance when needed.
+1. In simulation, choose **Overview → Load simulation example** for one water-only mixture. For a physical run, first follow the [instrument checklist](docs/getting-started/README.md#bench-move-to-the-instrument-workspace) and complete water calibration.
+2. In **Experiments → Measurement**, check the method, flow and number of readings. Open **Recipe** to check the mixture count. Enter variable stock shares as percentages. Water fills the remainder by default.
+3. Click **Review delivery plan**. Verify the method, volume rounding, liquid requirements and waste capacity. Choose **Start reviewed queue** when ready.
+4. Follow **Run → Live experiment** and **Protocol history**. **Pause** requests a pause after the current stage. **Stop instruments** requests an immediate abort and may require recovery.
+5. In **Results**, select the completed row and open **Actions…** to export the curves or the analysis bundle.
 
 Closing the UI during an operation requests a stage-boundary pause and detaches. Launch again with the same mode and data directory to reconnect. An engine crash or restart does not silently continue physical operations; inspect the restored checkpoint and recover. Only one UI controls a workspace, and physical device leases prevent separate engines from sharing the same serial path or default PalmSens instrument.
 
 ## Stock allowances, proposals, and analysis
 
-In **Instruments and sources**, enter a bottle’s usable recipe volume after setting aside liquid for priming, rinses, dead volume, and manual operations. The review identifies the first experiment that exceeds a recorded allowance. Each recorded mixture charges its full nominal transfers, including preparations that subsequently fail. Reconcile the allowance after interruption, refill, or manual use. Bottles without a recorded allowance have no volume check. This release upgrades existing version 1 databases to version 2 on opening. Back up the workspace before upgrading.
+In **Setup → Bottles and stocks**, enter a bottle’s usable recipe volume after setting aside liquid for priming, rinses, dead volume, and manual operations. The review identifies the first experiment that exceeds a recorded allowance. Each recorded mixture charges its full nominal transfers, including preparations that subsequently fail. Reconcile the allowance after interruption, refill, or manual use. Bottles without a recorded allowance have no volume check. This release upgrades existing version 1 databases to version 2 on opening. Back up the workspace before upgrading.
 
-In **Experiments**, review a plan with variable stocks and choose **Suggest next mixture…**. Set bounds for each stock and choose what you want to learn. **Find higher mean scan maximum current** balances predicted current and model uncertainty. **Explore poorly sampled compositions** chooses the candidate with the greatest model uncertainty across the allowed stock fractions. Both start near the center of the bounds when there is no compatible history. The review shows how many completed mixtures informed the suggestion, up to 250, matched by stock identities, fixed fractions, method settings and flow mode. Accept to append the mixture to the draft for delivery review. Acquire it before requesting another suggestion if you want its result to inform the model. Each session allows up to 20 accepted suggestions.
+In **Experiments**, review a plan with variable stocks and choose **Suggest from past results (manual)…**. Set bounds for each stock and choose what you want to learn. **Find higher mean scan maximum current** balances predicted current and model uncertainty. **Explore poorly sampled compositions** chooses the candidate with the greatest model uncertainty across the allowed stock fractions. Both start near the center of the bounds when there is no compatible history. The review shows how many completed mixtures informed the suggestion, up to 250, matched by stock identities, fixed fractions, method settings and flow mode. Accept to append the mixture to the draft for delivery review. Acquire it before requesting another suggestion if you want its result to inform the model. Each session allows up to 20 accepted suggestions.
 
-In **Saved results**, select multiple measurements with compatible x-axis units and choose **Plot selected curves**. Enable current extrema labels, compare objectives against concentration, or export the displayed analysis as a ZIP with a figure, CSV and metadata. The Live page also exports its received samples directly. During a run, **Ctrl+Shift+F12** requests an instrument stop and displays the reported outcomes.
+In **Results**, select multiple measurements with compatible x-axis units and choose **Selected measurement curves**. Enable current extrema labels, compare objectives against concentration, or export the displayed analysis as a ZIP with a figure, CSV and metadata. The Run page also exports its received samples directly. During a run, **Ctrl+Shift+F12** requests an instrument stop and displays the reported outcomes.
 
 ## Legacy browser UI
 
@@ -62,7 +63,7 @@ Tests include an isolated simulated engine, Qt planning/run/results, pause/resum
 See [migration and architecture](docs/migration/README.md) and [physical validation](docs/migration/hardware-validation.md). Software checks do not establish physical delivery accuracy.
 
 
-The connected-port editor on Instruments and sources maps ports 1–10 to stock bottles, water, air, mixing vessel, flow cell and waste. Devices may remain connected while idle. Finish any active queue/campaign, clear prepared mixtures, and complete required recovery/cleanup before changing this profile. Saving preserves stock assignments for unchanged source identities and requires checking the new line configuration. Tube volumes must match the apparatus. The diagram and execution engine load the same workspace profile.
+The connected-port editor in **Setup → Apparatus** maps ports 1–10 to stock bottles, water, air, mixing vessel, flow cell and waste. Devices may remain connected while idle. Finish any active queue/campaign, clear prepared mixtures, and complete required recovery/cleanup before changing this profile. Saving preserves stock assignments for unchanged source identities and requires checking the new line configuration. Tube volumes must match the apparatus. The diagram and execution engine load the same workspace profile.
 
 Experiment templates retain the method, handling and cleaning settings, source identities and a recipe. Existing stock records remain available between launches. Starting-method presets provide CA, CV and LSV entry points.
 

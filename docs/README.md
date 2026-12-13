@@ -1,5 +1,10 @@
 # Project documentation
 
+## Start here
+
+- [From setup to first result · illustrated desktop tutorial and practical cases](getting-started/README.md)
+- [Printable A4 guide](getting-started/first-experiment.pdf)
+
 ## Vendor documentation
 
 Reference copies of vendor documentation used by this project:
