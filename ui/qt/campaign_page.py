@@ -76,9 +76,20 @@ class CampaignPage(QWidget):
         note.setWordWrap(True)
         layout.addWidget(note)
         load = QPushButton("Load current bottles and measurement settings")
-        load.clicked.connect(self.load_setup)
+        load.clicked.connect(self.reload_limits)
         load.setMaximumWidth(420)
-        layout.addWidget(load)
+        line = QHBoxLayout()
+        line.addWidget(QLabel("Recipe row"))
+        self.recipe_row = integer(1, 1, 1000)
+        line.addWidget(self.recipe_row)
+        self.use_row = QCheckBox("Use row method")
+        self.use_row.setToolTip(
+            "Use the conditions assigned to this row, falling back to the default method."
+        )
+        line.addWidget(self.use_row)
+        line.addWidget(load)
+        line.addStretch()
+        layout.addLayout(line)
         self.setup_note = QLabel("Load the setup before defining bounds.")
         self.setup_note.setWordWrap(True)
         layout.addWidget(self.setup_note)
@@ -354,13 +365,61 @@ class CampaignPage(QWidget):
             if isinstance(check, QCheckBox):
                 check.toggle()
 
+    def reload_limits(self):
+        from ui.qt.drafts import campaign_fields
+
+        old = campaign_fields(self) if self.base else None
+        self.load_setup()
+        if not old or not self.base or self.stale():
+            return
+        compatible = old["base"]["method"] == self.base["method"]
+        saved = old["limits"]
+        keep = [
+            (i, saved[v[0]])
+            for i, v in enumerate(self.variables)
+            if compatible and v[0] in saved and saved[v[0]][0]
+        ]
+        if keep:
+            text = "\n".join(
+                f"{self.variables[i][1]} · {a:g} to {b:g}" for i, (_, a, b) in keep
+            )
+            if (
+                QMessageBox.question(
+                    self,
+                    "Review limits",
+                    "Keep these matching limits? Other settings use the reloaded defaults.\n"
+                    + text,
+                )
+                == QMessageBox.StandardButton.Yes
+            ):
+                for i, (_, a, b) in keep:
+                    cast(Any, self.bounds.cellWidget(i, 0)).setChecked(True)
+                    cast(Any, self.bounds.cellWidget(i, 3)).setValue(a)
+                    cast(Any, self.bounds.cellWidget(i, 4)).setValue(b)
+        self.status.setText(
+            "Review the refreshed variables and objectives before starting."
+        )
+
+    def source(self):
+        from ui.qt.conditions import row_settings, payload
+
+        row = self.recipe_row.value() - 1
+        if row >= self.w.queue.rowCount():
+            raise ValueError("Choose an existing recipe row.")
+        method = (
+            row_settings(self.w, row)
+            if self.use_row.isChecked()
+            else self.w.method.settings()
+        )
+        return row, method, payload(method)["method"]
+
     def load_setup(self):
         try:
             if self.w.configuration is None or self.w.dirty:
                 raise ValueError("Save source assignments first.")
             if not self.w.queue.rowCount():
                 raise ValueError("Add a recipe first.")
-            method = self.w.method.settings()
+            row, method, kind = self.source()
             protocol = self.w.protocol_parameters()
             protocol.pop("measurement_settings")
             protocol["cleanup_settings"] = asdict(protocol["cleanup_settings"])
@@ -369,20 +428,19 @@ class CampaignPage(QWidget):
                     "chronoamperometry",
                     "cyclic_voltammetry",
                     "linear_sweep_voltammetry",
-                ][self.w.method.kind.currentIndex()],
+                ][kind],
                 "settings": asdict(method),
                 "protocol": protocol,
                 "fractions": {
-                    str(e.source_stock_id): self.w.queue.cellWidget(0, c).value()
+                    str(e.source_stock_id): self.w.queue.cellWidget(row, c).value()
                     for c, e in enumerate(self.w.variable_stocks, 1)
                 },
             }
             self.revision = self.w.configuration.revision
+            self.source_choice = (row, self.use_row.isChecked())
             labels = {
                 key: title + suffix
-                for key, title, _, _, _, suffix in self.w.method.definitions[
-                    self.w.method.kind.currentIndex()
-                ][2]
+                for key, title, _, _, _, suffix in self.w.method.definitions[kind][2]
             }
             labels.update(
                 conditioning_potential_v="Pre-measurement pulse potential (V)",
@@ -451,7 +509,7 @@ class CampaignPage(QWidget):
                         & ~Qt.ItemFlag.ItemIsEditable
                     )
             self.setup_note.setText(
-                "Recipe 1 · Default method · "
+                f"Recipe {self.recipe_row.value()} · {'Row method' if self.use_row.isChecked() else 'Default method'} · "
                 + summary(method)
                 + " · Unchecked conditions stay at the displayed fixed values. Limits are operator-defined, not chemically certified safe limits."
             )
@@ -489,10 +547,14 @@ class CampaignPage(QWidget):
                 "Bottle configuration changed. Reload setup before starting."
             )
         current = self.w.protocol_parameters()
-        settings = asdict(current.pop("measurement_settings"))
+        current.pop("measurement_settings")
+        row, method, kind = self.source()
+        if self.source_choice != (row, self.use_row.isChecked()):
+            raise ValueError("Recipe selection changed. Reload setup.")
+        settings = asdict(method)
         current["cleanup_settings"] = asdict(current["cleanup_settings"])
         fractions = {
-            str(e.source_stock_id): self.w.queue.cellWidget(0, c).value()
+            str(e.source_stock_id): self.w.queue.cellWidget(row, c).value()
             for c, e in enumerate(self.w.variable_stocks, 1)
             if self.w.queue.rowCount()
         }
@@ -507,7 +569,7 @@ class CampaignPage(QWidget):
         if (
             self.base["method"]
             != ["chronoamperometry", "cyclic_voltammetry", "linear_sweep_voltammetry"][
-                self.w.method.kind.currentIndex()
+                kind
             ]
         ):
             changed.append("method")
@@ -699,6 +761,7 @@ class CampaignPage(QWidget):
     def start(self):
         try:
             spec = self.spec()
+            self.w.complete_panel.hide()
             self.sections.setCurrentIndex(1)
             self.w.call(
                 "engine",
@@ -725,7 +788,7 @@ class CampaignPage(QWidget):
             )
 
     def resume(self):
-        args = {"resume": True}
+        args: dict[str, Any] = {"resume": True}
         if self.state and self.state.get("waste_blocked"):
             amount, ok = QInputDialog.getDouble(
                 self,
@@ -743,6 +806,7 @@ class CampaignPage(QWidget):
         self.w.call("engine", "run_campaign", args, lambda _: self.finished())
 
     def finished(self):
+        self.waste.setValue(0)
         self.w.refresh_results()
         self.w.reload_sources()
         self.poll()

@@ -1,7 +1,7 @@
 """Guided desktop workspace. All instrument actions go through the engine."""
 
 from typing import Any, cast
-from ui.qt import workflow
+from ui.qt import workflow, monitor
 
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_qt import NavigationToolbar2QT
@@ -81,6 +81,10 @@ _POLL_TASKS = frozenset({"snapshot", "events", "live-points", "campaign-status"}
 
 class MainWindow(QMainWindow):
     # Constructed by the setup/results page builders.
+    complete_panel: QWidget
+    outcome: QLabel
+    auto_view: QCheckBox
+    overlay: QCheckBox
     lab_tabs: QTabWidget
     lab_view: ApparatusView
     calibration_page: CalibrationPage
@@ -1958,21 +1962,36 @@ class MainWindow(QMainWindow):
                 "waste_space_ml": self.free_waste.value() or None,
             }
         )
+        if not resume:
+            self.run_budget = self.budget
+            self.run_recipes = [
+                ", ".join(
+                    f"{self.assigned_stock_name(s)} {s.fraction:.2%}" for s in p.sources
+                )
+                for p in self.plans
+            ]
+        self.complete_panel.hide()
+        self._stage_key = None
         self.go(3)
-        self.call(
-            "engine",
-            "run_queue",
-            kwargs,
-            lambda _: (
-                self.invalidate_plan(),
-                self.refresh_results(),
-                self.reload_sources(),
-            ),
-        )
+
+        def done(e):
+            if e.workflow_phase == "ready" and e.manual_play_state == "inactive":
+                self.outcome.setText("Queue finished · Cleanup complete")
+                self.complete_panel.show()
+                self.free_waste.setValue(0)
+                self.search.clear()
+                self.result_offset = 0
+                self.result_table.clearSelection()
+            self.invalidate_plan()
+            self.refresh_results()
+            self.reload_sources()
+
+        self.call("engine", "run_queue", kwargs, done)
 
     def _live(self):
         layout = self.layouts[3]
         self.live_status = self.note(layout, "No measurement yet.")
+        monitor.controls(self, layout)
         self.apparatus = ApparatusView(
             self.plumbing, layout_path=self.client.root / "apparatus-layout.json"
         )
@@ -2000,6 +2019,7 @@ class MainWindow(QMainWindow):
             if self.width() >= 1340
             else Qt.Orientation.Vertical
         )
+        monitor.options(self, choices)
         for title, panel in (
             ("Apparatus", self.apparatus),
             ("Measurement curve", chart),
@@ -2007,6 +2027,11 @@ class MainWindow(QMainWindow):
             toggle = QCheckBox(title)
             toggle.setChecked(True)
             toggle.toggled.connect(panel.setVisible)
+            toggle.clicked.connect(lambda _: self.auto_view.setChecked(False))
+            if panel is chart:
+                self.curve_check = toggle
+            else:
+                self.routes_check = toggle
             choices.addWidget(toggle)
         choices.addStretch()
         tabs.addTab(dashboard, "Live experiment")
@@ -2086,6 +2111,18 @@ class MainWindow(QMainWindow):
             or data.data_revision != self.plot_revision
         )
         if reset:
+            if (
+                self.plot_id
+                and self.plot_id != data.measurement_id
+                and self.plot_series
+            ):
+                self.last_trace = (
+                    getattr(self, "trace_kind", None),
+                    list(self.plot_series.values()),
+                )
+            self.trace_kind = (
+                self.snapshot.measurement.measurement_type if self.snapshot else None
+            )
             self.plot_series = {}
             self.plot_indices = {}
         self.plot_id = data.measurement_id
@@ -2104,8 +2141,15 @@ class MainWindow(QMainWindow):
             self, "_run_rendered_stamp", None
         ):
             self._run_rendered_stamp = render_stamp
+            current = list(self.plot_series.values())
+            if (
+                self.overlay.isChecked()
+                and self.last_trace
+                and self.last_trace[0] == getattr(self, "trace_kind", None)
+            ):
+                current += [("Previous · " + k, x, y) for k, x, y in self.last_trace[1]]
             self.draw_series(
-                list(self.plot_series.values()),
+                current,
                 self.snapshot.measurement.measurement_type
                 if self.snapshot
                 else "chronoamperometry",
@@ -2913,6 +2957,12 @@ class MainWindow(QMainWindow):
         pump_group = group
         form = QFormLayout()
         group.addLayout(form)
+        self.manual_report = self.note(group, "Checking pump status…")
+        group.addWidget(
+            self.button(
+                "Refresh pump report", lambda: self.call("runze", "refresh_status")
+            )
+        )
         self.manual_volume = number(0.5, 0.001, 5, 4, " mL")
         self.manual_rpm = integer(
             10, SY01B_MIN_DYNAMIC_SPEED_RPM, SY01B_MAX_DYNAMIC_SPEED_RPM
@@ -3138,6 +3188,7 @@ class MainWindow(QMainWindow):
     def show_snapshot(self, s):
         self.reconnect_button.hide()
         self.snapshot = s
+        monitor.update(self, s)
         if self.pages.currentIndex() == 3:
             self.apparatus.show_snapshot(s)
             self.protocol_live.show_steps(s.protocol_steps)
@@ -3466,6 +3517,7 @@ class MainWindow(QMainWindow):
                     else ". ".join(result.errors)
                 )
             self.invalidate_plan()
+            self.complete_panel.hide()
             self.refresh_results()
             self.go(5)
 

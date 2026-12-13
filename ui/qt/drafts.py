@@ -21,6 +21,8 @@ def campaign_fields(page):
             for i, v in enumerate(page.variables)
         },
         base=page.base,
+        row=page.recipe_row.value(),
+        use_row=page.use_row.isChecked(),
     )
 
 
@@ -53,6 +55,12 @@ class Drafts:
         self.previous = self.path.exists()
         self.timer.setInterval(500)
         w.restore_button.setVisible(self.previous)
+        for signal in (
+            w.campaign_page.recipe_row.valueChanged,
+            w.campaign_page.use_row.toggled,
+        ):
+            signal.connect(self.changed)
+            signal.connect(lambda *_: w.campaign_page.update_actions())
         for key in NUMERIC:
             getattr(w.campaign_page, key).valueChanged.connect(self.changed)
         for key in CHOICES:
@@ -97,6 +105,8 @@ class Drafts:
             w.free_waste.setValue(0)
             if data.get("campaign"):
                 page = w.campaign_page
+                page.recipe_row.setValue(data["campaign"].get("row", 1))
+                page.use_row.setChecked(data["campaign"].get("use_row", False))
                 page.load_setup()
                 apply_fields(page, data["campaign"])
                 w.go(8)

@@ -12,8 +12,8 @@ class Budget(QWidget):
     def display(self, plans, budget):
         while self.box.count():
             item = self.box.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            if item and (widget := item.widget()):
+                widget.deleteLater()
         recipes = {}
         for p in plans:
             for t in p.mixture_transfers:

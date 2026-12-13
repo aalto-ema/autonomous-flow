@@ -97,6 +97,7 @@ class EngineSnapshot:
     error: str | None
     available_actions: tuple[str, ...]
     protocol_steps: tuple = ()
+    running_stage: str | None = None
 
 
 class ExperimentEngine:
@@ -541,6 +542,9 @@ class ExperimentEngine:
             self._error,
             tuple(actions),
             self.protocol_tracker.snapshot(),
+            self.protocol_tracker.stage.lower()
+            if e.manual_play_state == "running" and self.protocol_tracker.stage
+            else None,
         )
 
     def invoke(self, target, name, args=(), kwargs=None, *, still_current=None):

@@ -38,6 +38,12 @@ class Operator(unittest.TestCase):
                 w.simulation_example(control=True)
                 p = w.campaign_page
                 wait(lambda: p.base and not w.pending)
+                p.recipe_row.setValue(w.queue.rowCount() + 1)
+                self.assertIn("existing", p.stale())
+                p.recipe_row.setValue(1)
+                p.use_row.setChecked(True)
+                self.assertTrue(p.stale())
+                p.use_row.setChecked(False)
                 p.total.setValue(15)
                 w.drafts.save()
                 w.method.inputs[0]["potential_v"].setValue(0.35)

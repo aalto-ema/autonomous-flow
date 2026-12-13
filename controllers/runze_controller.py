@@ -1,6 +1,7 @@
 # gui/runze_controller.py
 
 import logging
+import time
 import threading
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ class RunzeSnapshot:
     selector: SV07MStatus
     syringe_state: SyringePreparationState
     selector_state: SelectorPreparationState
+    reported_at: float | None = None
 
 
 class RunzeController:
@@ -1329,6 +1331,7 @@ class RunzeController:
             selector=selector_status,
             syringe_state=syringe_state,
             selector_state=selector_state,
+            reported_at=time.time(),
         )
 
         with self._state_lock:

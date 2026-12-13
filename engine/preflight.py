@@ -1,6 +1,7 @@
 """Rehearse the same fluidics procedures against isolated, instantaneous devices."""
 
 from collections import defaultdict
+from typing import Any
 
 from adapters.simulated import SimulatedSelector, SimulatedSyringe
 from config.instrument_profile import calibration_evidence
@@ -36,7 +37,7 @@ class Meter(SimulatedSyringe):
         return RawRunzeReply(b"", 0, 0, 0, 0)
 
 
-def rehearse(engine, plans, *, prime=True):
+def rehearse(engine, plans, *, prime=True) -> dict[str, Any]:
     if not plans:
         raise ValueError("Choose at least one experiment")
     plumbing = engine.plumbing
@@ -60,7 +61,9 @@ def rehearse(engine, plans, *, prime=True):
             rpm=plans[0].handling_rpm,
             prime_water=plumbing.water.number in ports,
         )
+    timing = []
     for index, plan in enumerate(plans, 1):
+        start = meter.seconds
         rpm = plan.handling_rpm
         cleanup = plan.cleanup_settings
         stopped = plan.workflow_kind == "stopped_flow"
@@ -81,6 +84,7 @@ def rehearse(engine, plans, *, prime=True):
             inlet_aspiration_rpm=plan.inlet_aspiration_rpm,
             water_distribution=plan.water_distribution,
         )
+        prepared = meter.seconds
         if stopped:
             pump.run_stopped_flow_series_from_mixing_vessel(
                 measurement_count=plan.measurement_count,
@@ -100,6 +104,7 @@ def rehearse(engine, plans, *, prime=True):
                 flow_rpm=plan.flow_rpm,
                 approach_rpm=plan.approach_rpm,
             )
+        measured = meter.seconds
         pump.drain_mixing_vessel_to_outlet(
             expected_vessel_volume_ml=plan.mixing_vessel_reserve_volume_ml, rpm=rpm
         )
@@ -114,9 +119,18 @@ def rehearse(engine, plans, *, prime=True):
                 handling_rpm=rpm,
                 rinsing_rpm=plan.approach_rpm,
             )
+        timing.append(
+            dict(
+                prime=start if index == 1 else 0,
+                prepare=prepared - start,
+                measure=measured - prepared,
+                clean=meter.seconds - measured,
+            )
+        )
         if meter.position:
             raise ValueError(f"Experiment {index} would leave the syringe nonempty")
     return dict(
+        stage_seconds=timing,
         seconds=meter.seconds,
         moves=meter.moves,
         longest_move_s=meter.longest,

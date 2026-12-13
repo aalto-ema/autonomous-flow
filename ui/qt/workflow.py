@@ -12,7 +12,7 @@ def status(s):
             else "Pause requested · finishing this stage"
         )
     if e.manual_play_plan_index is not None:
-        stage = e.manual_play_next_stage
+        stage = getattr(s, "running_stage", None) or e.manual_play_next_stage
         if stage:
             return (
                 f"Experiment {e.manual_play_plan_index} of {e.manual_play_plan_count} · "

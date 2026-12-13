@@ -136,20 +136,22 @@ def matrix(w):
     info = QLabel()
     info.setWordWrap(True)
 
+    def cell(r, c):
+        item = table.item(r, c)
+        if item is None:
+            raise ValueError("Missing cell")
+        return item
+
     def read(r):
-        name = table.item(r, 0).text().strip()
+        name = cell(r, 0).text().strip()
         if not name or name[0] in "=+@-":
             raise ValueError("Enter a sample ID without a leading formula character.")
         vals = [
-            float(table.item(r, c).text().strip().rstrip("%"))
+            float(cell(r, c).text().strip().rstrip("%"))
             for c in range(1, len(stocks) + 1)
         ]
         validate(vals, fixed, water)
-        return (
-            name,
-            [v / 100 for v in vals],
-            methods[table.item(r, len(header) - 1).text()],
-        )
+        return (name, [v / 100 for v in vals], methods[cell(r, len(header) - 1).text()])
 
     def check():
         table.blockSignals(True)
@@ -291,7 +293,7 @@ def matrix(w):
             )
         if ok:
             for r in {idx.row() for idx in table.selectedIndexes()}:
-                table.item(r, header.index(col)).setText(value)
+                cell(r, header.index(col)).setText(value)
 
     action(tools, "Fill selected…", fill)
 

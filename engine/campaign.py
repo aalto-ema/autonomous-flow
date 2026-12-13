@@ -684,6 +684,7 @@ def run(engine, spec=None, *, resume=False, finish_current=False, waste_space_ml
                 state["waste_blocked"] = False
                 if left is not None:
                     state["waste_remaining_ml"] = left - cost["waste_ml"]
+                active["stage_seconds"] = cost["stage_seconds"]
                 active["estimated_draw_ml"] = cost["draws"]
                 active["estimated_waste_ml"] = cost["waste_ml"]
                 active["execution"] = "running"

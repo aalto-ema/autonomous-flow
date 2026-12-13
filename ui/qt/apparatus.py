@@ -2,6 +2,7 @@
 
 import json
 import math
+from collections.abc import Callable
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
@@ -20,7 +21,7 @@ class PlumbingDrawing(QWidget):
         )
         self.editable = editable
         self.reduced_motion = False
-        self.inspect = None
+        self.inspect: Callable[[str], None] | None = None
         self.dragging = None
         self.layout_stamp = None
         self.setMinimumWidth(740)
