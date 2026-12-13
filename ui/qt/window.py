@@ -1,6 +1,7 @@
 """Guided desktop workspace. All instrument actions go through the engine."""
 
 from typing import Any, cast
+from ui.qt import workflow
 
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_qt import NavigationToolbar2QT
@@ -492,7 +493,10 @@ class MainWindow(QMainWindow):
                 key == "close" and self.client.disconnected
             ):
                 self.reconnect_button.show()
-            self.message.setText(error or "Engine response timed out.")
+            self.message.setToolTip(str(error))
+            self.message.setText(
+                workflow.message(error or "Engine response timed out.")
+            )
             if key == "command-abort":
                 self.stop_notice.setText(
                     "Stop unconfirmed: " + (error or "engine timed out")
@@ -2588,33 +2592,48 @@ class MainWindow(QMainWindow):
         recovery = self.group("After an interruption", layout)
         self.recovery_group = cast(QWidget, recovery.parentWidget())
         layout.insertWidget(2, self.recovery_group)
-        self.note(
-            recovery,
-            "Reconnection does not confirm the physical state. Inspect syringe, routing, bottles, vessel and cell before acknowledging recovery. A software restart cannot guarantee that the measurement device has stopped.",
-        )
-        recovery.addWidget(
-            self.button(
-                "Record completed recovery inspection…", self.acknowledge_recovery
-            )
-        )
-        recovery.addWidget(
-            self.button(
-                "Restart measurement worker…", self.recover_worker, control=True
-            )
-        )
+        self.recovery_detail = self.note(recovery, "")
         if self.client.info["simulation"]:
             recovery.addWidget(
                 self.button(
-                    "Reset stopped simulation",
-                    lambda: self.call(
-                        "engine",
-                        "reset_stopped_simulation",
-                        callback=lambda _: self.reload_sources(),
-                    ),
+                    "Reset stopped simulation", self.reset_simulation, primary=True
                 )
             )
-        recovery.addWidget(self.button("Re-prime sources", self.reprime_sources))
+        else:
+            recovery.addWidget(
+                self.button(
+                    "Record completed recovery inspection…",
+                    self.acknowledge_recovery,
+                    primary=True,
+                )
+            )
+            recovery.addWidget(
+                self.button(
+                    "Restart measurement worker…", self.recover_worker, control=True
+                )
+            )
+        layout.addWidget(self.button("Re-prime sources", self.reprime_sources))
         layout.addStretch()
+
+    def recovery_done(self, _):
+        self.stop_notice.hide()
+        self.invalidate_plan()
+        self.reload_sources()
+        self.poll()
+        self.message.setText(
+            "Check the source lines and review a new plan before running."
+        )
+
+    def reset_simulation(self):
+        if (
+            QMessageBox.question(
+                self,
+                "Reset simulation",
+                "Discard the unfinished simulated sample and reset virtual lines to air? Saved measurements stay available.",
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            self.call("engine", "reset_stopped_simulation", callback=self.recovery_done)
 
     def purge_only(self):
         rpm = self.handling.value()
@@ -2740,7 +2759,7 @@ class MainWindow(QMainWindow):
             self.call(
                 "experiment",
                 "acknowledge_experiment_recovery",
-                callback=lambda _: self.reload_sources(),
+                callback=self.recovery_done,
             )
 
     def recover_worker(self):
@@ -3006,9 +3025,7 @@ class MainWindow(QMainWindow):
             self.apparatus.show_snapshot(s)
             self.protocol_live.show_steps(s.protocol_steps)
         e = s.experiment
-        self.status.setText(
-            s.operation or e.workflow_phase.replace("_", " ").capitalize()
-        )
+        self.status.setText(workflow.status(s))
         self.state_details.setText(
             f"Pump: {'connected' if s.runze_connected else 'disconnected'} • Measurement: {'connected' if s.emstat_connected else 'disconnected'}\nWorkflow: {e.workflow_phase} • Queue: {e.manual_play_state} • Stage: {e.manual_play_next_stage or 'none'}"
         )
@@ -3047,14 +3064,36 @@ class MainWindow(QMainWindow):
         self.continue_button.setText(action)
         self.next_step.setText(hint)
         self.recovery_group.setVisible(
-            e.workflow_phase == "recovery_required" or not s.busy
+            e.workflow_phase == "recovery_required"
+            or bool(s.error)
+            or self.stop_notice.isVisible()
+        )
+        last = s.protocol_steps[-1] if s.protocol_steps else None
+        self.recovery_detail.setText(
+            "Last command · "
+            + str(getattr(last, "title", None) or getattr(last, "stage", "Unknown"))
+            + " · Check Results for saved data. "
+            + (
+                "Reset to discard the unfinished virtual sample."
+                if s.simulation
+                else "Liquid locations are uncertain. Verify the actual stop, syringe, selector, lines, vessel and cell before acknowledging recovery."
+            )
         )
         self.recovery_note.setText(
             f"{e.workflow_phase.replace('_', ' ').capitalize()} · Line maintenance {e.line_maintenance_phase.replace('_', ' ')}. "
             + (e.error_message or s.error or "")
         )
         self.live_status.setText(
-            f"{s.measurement.state.capitalize()} • {s.measurement.point_count} points • {e.operation or s.operation or 'idle'}"
+            "Recovery required · Measurement history in Results"
+            if e.workflow_phase == "recovery_required"
+            else f"{e.operation or s.operation or 'Ready'} · "
+            + (
+                f"{s.measurement.state.capitalize()} · {s.measurement.point_count} points"
+                if s.measurement.point_count
+                else "Waiting for measurement"
+                if s.busy
+                else "No trace yet"
+            )
         )
         self.update_buttons()
         if s.measurement.measurement_id and (
@@ -3078,17 +3117,15 @@ class MainWindow(QMainWindow):
                 f"{e.manual_play_plan_index - 1} of {e.manual_play_plan_count} experiments completed"
             )
 
-            stage = e.manual_play_next_stage or "complete"
-            if e.manual_play_state == "inactive" and e.manual_play_next_stage:
-                stage = "Ready to " + stage
-            self.status.setText(
-                f"Experiment {e.manual_play_plan_index} of {e.manual_play_plan_count} · {stage}"
-            )
         import time
 
         index = e.manual_play_plan_index
         now = time.monotonic()
-        if index is None or e.manual_play_state != "running":
+        if (
+            index is None
+            or e.manual_play_state != "running"
+            or e.workflow_phase == "recovery_required"
+        ):
             self._queue_timing = None
         elif self._queue_timing is None or index < self._queue_timing[0]:
             self._queue_timing = (index, now, index, now)
@@ -3184,7 +3221,8 @@ class MainWindow(QMainWindow):
             not s.busy and e.manual_play_state == "paused" and not paused_bo
         )
         self.plan_button.setEnabled(
-            e.manual_play_state == "inactive"
+            e.workflow_phase != "recovery_required"
+            and e.manual_play_state == "inactive"
             and not s.busy
             and not pending_command
             and not self.dirty
@@ -3206,6 +3244,14 @@ class MainWindow(QMainWindow):
                 ". ".join(details or ["Stop latched. No device motion acknowledged"])
                 + ". Verify physical stop and inspect lines before recovery."
             )
+            if self.client.info["simulation"]:
+                self.stop_notice.setText(
+                    "Simulation interrupted · Reset the virtual sample in Maintenance."
+                    if not result.errors
+                    else ". ".join(result.errors)
+                )
+            self.invalidate_plan()
+            self.refresh_results()
             self.go(5)
 
         self.run(
