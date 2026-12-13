@@ -179,6 +179,7 @@ class MainWindow(QMainWindow):
         self.sidebar_toggle.setShortcut(QKeySequence("Ctrl+B"))
         bar.addWidget(self.sidebar_toggle)
         bar.addWidget(title)
+        self.brand = title
         self.mode = QLabel("SIMULATION" if client.info["simulation"] else "INSTRUMENTS")
         self.mode.setStyleSheet(
             "color:#9c6500;" if client.info["simulation"] else "color:#235fba;"
@@ -380,8 +381,56 @@ class MainWindow(QMainWindow):
         from ui.qt.drafts import Drafts
 
         self.drafts = Drafts(self)
+        self.install_navigation()
         self.reload_sources()
         self.poll()
+
+    def install_navigation(self):
+        menu = self.menuBar().addMenu("Navigate")
+
+        def shortcut(title, key, action):
+            entry = menu.addAction(title)
+            entry.setShortcut(QKeySequence(key))
+            entry.triggered.connect(action)
+
+        for n, i in enumerate((0, 2, 3, 4, 1, 5, 8, 6), 1):
+            shortcut(
+                self.page_names[i],
+                f"Ctrl+{n}",
+                lambda checked=False, page=i: self.go(page),
+            )
+
+        def find():
+            self.go(4)
+            self.search.setFocus()
+            self.search.selectAll()
+
+        shortcut("Find results", "Ctrl+F", find)
+        shortcut("Save working draft", "Ctrl+S", self.save_working_draft)
+        shortcut("Toggle sidebar", "Ctrl+B", self.toggle_sidebar)
+        self.sidebar_toggle.setShortcut(QKeySequence())
+        self.sidebar_toggle.setToolTip("Show or hide navigation · Ctrl+B")
+        for form in self.findChildren(QFormLayout):
+            for i in range(form.rowCount()):
+                cell = form.itemAt(i, QFormLayout.ItemRole.FieldRole)
+                field = cell.widget() if cell else None
+                if field and not field.accessibleName():
+                    label = form.labelForField(field)
+                    if isinstance(label, QLabel):
+                        field.setAccessibleName(label.text())
+                        label.setBuddy(field)
+        self.mode.setAccessibleName(self.mode.text() + " workspace")
+        self.status.setAccessibleName("Current operation")
+        self.stop.setAccessibleDescription(self.stop.toolTip())
+
+    def save_working_draft(self):
+        if not self.queue.rowCount() or self.dirty or not self.drafts.ready:
+            self.message.setText(
+                "Save bottle assignments and add a mixture before saving the draft."
+            )
+            return
+        self.drafts.save()
+        self.message.setText(self.draft_info.text())
 
     def apply_theme(self, dark):
         self.settings.setValue("darkAppearance", dark)
@@ -728,7 +777,9 @@ class MainWindow(QMainWindow):
             self.refresh_plumbing()
             self.invalidate_plan()
             self.reload_sources()
-            self.message.setText("Ports applied. Review stock assignments in Setup.")
+            self.message.setText(
+                "Ports applied. Review stock assignments in Laboratory."
+            )
 
         self.call("engine", "configure_plumbing", {"payload": dialog.payload}, saved)
 
@@ -809,7 +860,7 @@ class MainWindow(QMainWindow):
             e.enabled and e.source_stock_id is not None for e in config.entries
         )
         self.source_hint.setText(
-            f"Saved · {enabled_count} enabled stock(s) available in Experiments. Water fills the remaining mixture volume."
+            f"Saved · {enabled_count} enabled stock(s) available in Design. Water fills the remaining mixture volume."
         )
         self.drafts.loading = True
         self.update_queue_columns()
@@ -1059,7 +1110,7 @@ class MainWindow(QMainWindow):
         ):
             menu.addAction(label).triggered.connect(action)
         toolbar.addWidget(self.button("Templates…", self.recall_recipe, control=True))
-        toolbar.addWidget(self.button("Save batch as template…", self.save_recipe))
+        toolbar.addWidget(self.button("Save template…", self.save_recipe))
         from ui.qt.widgets import CurrentPageTabs
 
         self.experiment_tabs = CurrentPageTabs()
@@ -1208,11 +1259,14 @@ class MainWindow(QMainWindow):
         self.plan_button = self.button(
             "Review delivery plan", self.build_plan, primary=True
         )
-        layout.addWidget(self.plan_button)
-        layout.addWidget(
+        review_row = QHBoxLayout()
+        layout.addLayout(review_row)
+        review_row.addWidget(self.plan_button)
+        review_row.addWidget(
             self.button("Suggest from past results (manual)…", self.suggest_recipe)
         )
 
+        review_row.addStretch()
         from ui.qt.campaign_page import CampaignPage
 
         self.campaign_page = CampaignPage(self)
@@ -1276,6 +1330,9 @@ class MainWindow(QMainWindow):
             "Start reviewed queue", lambda: self.start_queue(False), primary=True
         )
         row.addWidget(self.start)
+        row.addStretch()
+        row = QHBoxLayout()
+        layout.addLayout(row)
         self.resume = self.button("Resume paused queue", lambda: self.start_queue(True))
         row.addWidget(self.resume)
         self.discard = self.button(
@@ -1283,6 +1340,7 @@ class MainWindow(QMainWindow):
             lambda: self.call("experiment", "discard_manual_play"),
         )
         row.addWidget(self.discard)
+        row.addStretch()
         self.protocol_preview = ProtocolView()
         layout.addWidget(self.protocol_preview)
         stages = self.group("Individual stages from reviewed recipe", self.layouts[6])
@@ -1550,7 +1608,7 @@ class MainWindow(QMainWindow):
         self.count.setValue(1)
         self.invalidate_plan()
         self.message.setText(
-            "Starting method selected. Existing stock records remain available in Instruments and sources."
+            "Starting method selected. Existing stock records remain available in Laboratory."
         )
 
     def save_recipe(self):
@@ -1618,6 +1676,22 @@ class MainWindow(QMainWindow):
 
         def ready(_):
             self._control_demo = control
+            self.campaign_page.recipe_row.setValue(1)
+            self.campaign_page.use_row.setChecked(False)
+            self.campaign_page.waste.setValue(0)
+            self.free_waste.setValue(0)
+            self.campaign_page.base = None
+            self.campaign_page.bounds.setRowCount(0)
+            self.campaign_page.setup_note.setText(
+                "Load the setup before defining bounds."
+            )
+            self.campaign_page.forecast.clear()
+            if method == 0:
+                from palmsens.emstat4s import ChronoamperometrySettings
+
+                self.method.adopt(
+                    ChronoamperometrySettings(0.1, 0.45 if control else 0.5, 5)
+                )
             self.reload_sources()
             self.method.kind.setCurrentIndex(method)
             self.workflow.setCurrentIndex(0)
@@ -1639,14 +1713,14 @@ class MainWindow(QMainWindow):
                     self,
                     "Recover interrupted simulation",
                     "An earlier simulated experiment was interrupted. Clear its recovery "
-                    "checkpoint and load the water-only example? Saved measurements are kept. "
+                    "checkpoint and load the example? Saved measurements are kept. "
                     "No physical instruments are affected.",
                 )
                 == QMessageBox.StandardButton.Yes
             ):
                 self.call(
-                    "experiment",
-                    "acknowledge_experiment_recovery",
+                    "engine",
+                    "reset_stopped_simulation",
                     callback=lambda _: self.call(
                         "engine",
                         "prepare_simulation_example",
@@ -3120,6 +3194,18 @@ class MainWindow(QMainWindow):
                 "Pause and stop",
                 "Pause finishes the current experiment stage and preserves a resumable queue. Stop requests an immediate hardware abort; it can leave liquid partway through a transfer. Inspect and recover before continuing. Closing during a run detaches the UI and requests a stage-boundary pause.",
             ),
+            (
+                "Keyboard navigation",
+                "Open Navigate for shortcuts. Use Ctrl (Command on Mac) with 1–6 for the sidebar pages, 7 for Autonomous, 8 for Manual controls, F for Results search, S for the current design and B for the sidebar. F1 opens Help.",
+            ),
+            (
+                "Projects, drafts and methods",
+                "Design saves a working draft after edits. Use Project to save named snapshots with researcher and notes. A template reuses a complete batch. A saved method reuses only acquisition conditions. Check bottle assignments and waste capacity each time.",
+            ),
+            (
+                "Review and report",
+                "Select measurements together in Results, wait for the curves, then choose Compare and report. Exclusions affect comparisons only. CSV includes all selected raw curves. The HTML report contains notes and experimental metadata.",
+            ),
             ("Volume definitions and calibration", VOLUME_GUIDE),
             (
                 "Volume accuracy",
@@ -3424,7 +3510,8 @@ class MainWindow(QMainWindow):
                 * (e.manual_play_plan_count - index + 1)
             )
             self.status.setText(
-                self.status.text() + f" · about {max(1, round(estimate / 60))} min left"
+                self.status.text()
+                + f" · about {max(1, round(estimate / 60))} min left at observed pace"
             )
         self.timer.setInterval(300 if s.busy else 1000)
         self.run(
@@ -3478,6 +3565,8 @@ class MainWindow(QMainWindow):
                 and e.workflow_phase != "recovery_required"
                 and e.line_maintenance_phase == phase
             )
+        self.resume.setVisible(e.manual_play_state == "paused")
+        self.discard.setVisible(e.manual_play_state == "paused")
         self.pause.setEnabled(s.busy and e.manual_play_state != "pause_requested")
         self.pause.setText(
             "Pause requested" if e.manual_play_state == "pause_requested" else "Pause"
@@ -3547,6 +3636,19 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if hasattr(self, "brand"):
+            self.brand.setVisible(self.width() >= 955)
+        if hasattr(self, "navigation"):
+            narrow = self.width() < 990
+            if narrow != getattr(self, "narrow", None):
+                self.narrow = narrow
+                visible = not narrow and bool(
+                    self.settings.value("sidebarVisible", True, type=bool)
+                )
+                self.navigation.setVisible(visible)
+                self.sidebar_toggle.setText(
+                    "Hide sidebar" if visible else "Show sidebar"
+                )
         if hasattr(self, "live_split"):
             self.live_split.setOrientation(
                 Qt.Orientation.Horizontal

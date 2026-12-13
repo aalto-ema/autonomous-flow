@@ -107,6 +107,17 @@ def matrix(w):
         if i not in (0, 1, 2):
             raise ValueError("Unknown method")
         values = m["settings"]
+        if not isinstance(values, dict):
+            raise ValueError("Invalid protocol values")
+        for k, v in values.items():
+            if k.endswith("_count"):
+                if (
+                    not isinstance(v, (int, float))
+                    or not math.isfinite(v)
+                    or not float(v).is_integer()
+                ):
+                    raise ValueError("Use whole scan or sweep counts.")
+                values[k] = int(v)
         expected = w.method.inputs[i]
         if set(values) != set(expected) or any(
             not f.minimum() <= values[k] <= f.maximum() for k, f in expected.items()
@@ -309,7 +320,8 @@ def matrix(w):
             fields[name] = QLineEdit(
                 "0" if name in stocks else str(getattr(w.method.settings(), name))
             )
-            form.addRow(name, fields[name])
+            fields[name].setAccessibleName(name.replace("_", " "))
+            form.addRow(name.replace("_", " "), fields[name])
         btn = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -346,6 +358,7 @@ def matrix(w):
         ("Reference every N (0 off)", interval),
         ("Use", ref),
     ]:
+        widget.setAccessibleName(title)
         opts.addWidget(QLabel(title))
         opts.addWidget(widget)
 

@@ -81,6 +81,7 @@ class CampaignPage(QWidget):
         line = QHBoxLayout()
         line.addWidget(QLabel("Recipe row"))
         self.recipe_row = integer(1, 1, 1000)
+        self.recipe_row.setAccessibleName("Starting recipe row")
         line.addWidget(self.recipe_row)
         self.use_row = QCheckBox("Use row method")
         self.use_row.setToolTip(
@@ -127,6 +128,7 @@ class CampaignPage(QWidget):
         ]:
             field.setMinimumWidth(80)
             field.setMaximumWidth(110)
+            field.setAccessibleName(title)
             counts.addWidget(QLabel(title))
             counts.addWidget(field)
         counts.addStretch()
@@ -848,6 +850,13 @@ class CampaignPage(QWidget):
         }
         for name, button in self.actions_by_name.items():
             button.setEnabled(enabled[name])
+            button.setVisible(
+                enabled[name]
+                or name == "Start new campaign"
+                and not live
+                or name == "Resume campaign"
+                and status == "paused"
+            )
 
     def show_state(self, state):
         self.state = state

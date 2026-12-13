@@ -155,7 +155,7 @@ class CalibrationPage(QWidget):
         box.addWidget(self.button("Save checked cylinder details", self.save))
         self.note(
             box,
-            "Connect and initialize the pump in Setup → Instruments. No electrochemical measurement is needed. Finish any experiment or recovery before starting water tests. Use Stop instruments in the top bar to interrupt a test.",
+            "Connect and initialize the pump in Laboratory → Instruments. No electrochemical measurement is needed. Finish any experiment or recovery before starting water tests. Use Stop instruments in the top bar to interrupt a test.",
         )
         if self.w.client.info["simulation"]:
             self.note(

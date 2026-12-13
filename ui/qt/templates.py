@@ -140,7 +140,7 @@ def browse_templates(w):
         t = templates[labels[i]]
         if tuple(map(tuple, t["sources"])) != w.recipe_sources():
             preview.setText(
-                "Source assignments do not match this template. Assign its recorded stocks in Setup before applying. Your draft has not changed."
+                "Source assignments do not match this template. Assign its recorded stocks in Laboratory before applying. Your draft has not changed."
             )
             return
         if (
@@ -178,7 +178,7 @@ def browse_templates(w):
 def create_series(w):
     if not w.variable_stocks:
         w.message.setText(
-            "Enable a variable stock in Setup before creating a composition series."
+            "Enable a variable stock in Laboratory before creating a composition series."
         )
         return
     dialog = QDialog(w)

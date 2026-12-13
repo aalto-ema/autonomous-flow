@@ -32,7 +32,7 @@ class SetupEditor(QDialog):
         self.payload = asdict(profile)
         layout = QVBoxLayout(self)
         note = QLabel(
-            "Add the bottle here, then assign its recorded stock and enable it in Setup. Apply changes with the instruments idle. Finish any prepared mixture or outstanding recovery first. Save a draft at any time."
+            "Add the bottle here, then assign its recorded stock and enable it in Laboratory. Apply changes with the instruments idle. Finish any prepared mixture or outstanding recovery first. Save a draft at any time."
         )
         note.setWordWrap(True)
         layout.addWidget(note)

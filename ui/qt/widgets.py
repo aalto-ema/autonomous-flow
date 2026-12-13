@@ -267,6 +267,7 @@ class MethodEditor(QWidget):
                     else number(value, minimum, maximum, 4, suffix)
                 )
                 widget.setObjectName(key)
+                widget.setAccessibleName(title + suffix)
                 widget.setToolTip(title + suffix)
                 widget.valueChanged.connect(lambda _: self.changed.emit())
                 values[key] = widget

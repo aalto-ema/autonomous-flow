@@ -81,6 +81,12 @@ class Operator(unittest.TestCase):
             w = MainWindow(client)
             try:
                 wait(lambda: w.configuration and not w.pending)
+                w.resize(840, 640)
+                w.show()
+                app.processEvents()
+                self.assertTrue(w.navigation.isHidden())
+                self.assertTrue(w.stop.isVisible())
+                w.resize(1240, 780)
                 w.simulation_example(control=True)
                 p = w.campaign_page
                 wait(lambda: p.base and not w.pending)
@@ -100,11 +106,13 @@ class Operator(unittest.TestCase):
                 self.assertFalse(p.actions_by_name["Start new campaign"].isEnabled())
                 p.total.setValue(8)
                 w.free_waste.setValue(250)
+                p.waste.setValue(250)
                 w.drafts.restore()
                 self.assertEqual(p.total.value(), 15, w.message.text())
                 self.assertEqual(w.session["project"], "A")
                 self.assertFalse(w.plans)
                 self.assertEqual(w.free_waste.value(), 0)
+                self.assertEqual(p.waste.value(), 0)
                 self.assertEqual(p.spec()["settings"]["potential_v"], 0.45)
             finally:
                 w._closed_ready = True

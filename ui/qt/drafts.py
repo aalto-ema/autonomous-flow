@@ -122,6 +122,8 @@ class Drafts:
                 )
                 w.campaign_page.update_actions()
             w.free_waste.setValue(0)
+            w.campaign_page.waste.setValue(0)
+            w.campaign_page.forecast.clear()
             if data.get("campaign"):
                 page = w.campaign_page
                 page.recipe_row.setValue(data["campaign"].get("row", 1))

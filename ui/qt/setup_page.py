@@ -1,6 +1,7 @@
 """Task-focused setup surfaces; commands remain owned by MainWindow/engine."""
 
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QFormLayout,
     QGroupBox,
@@ -16,6 +17,20 @@ from ui.qt.apparatus import ApparatusView
 from ui.qt.widgets import stock_display_name
 from ui.qt.widgets import ChoiceBox as QComboBox
 from ui.qt.widgets import CurrentPageTabs, FractionInput, number
+
+
+class BottleRow(QGroupBox):
+    def __init__(self, title):
+        super().__init__(title)
+        self.fields = QHBoxLayout()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fields.setDirection(
+            QBoxLayout.Direction.LeftToRight
+            if self.width() >= 870
+            else QBoxLayout.Direction.TopToBottom
+        )
 
 
 def build_setup(w):
@@ -123,7 +138,7 @@ def build_setup(w):
             w.lab(3)
             c = w.calibration_page
             c.steps.setCurrentIndex(0 if key in ("pump", "pump_valve") else 1)
-            for i, t in enumerate(c.data.get("targets", [])):
+            for i, t in enumerate((c.data or {}).get("targets", [])):
                 if key in t["key"] or key.replace("_", " ") in t["label"].lower():
                     c.route.setCurrentIndex(i)
                     break
@@ -261,10 +276,11 @@ def populate_sources(w, assignments, states, allowances, stocks):
         entry = assignments.get(
             p.number, SourceConfigurationEntry(p.number, p.key, None, False)
         )
-        box = QGroupBox(f"{p.label} · port {p.number}")
+        box = BottleRow(f"{p.label} · port {p.number}")
         layout = QVBoxLayout(box)
         first = QHBoxLayout()
-        layout.addLayout(first)
+        layout.addLayout(box.fields)
+        box.fields.addLayout(first, 1)
         enabled = QCheckBox("Use")
         enabled.setChecked(entry.enabled)
         enabled.setEnabled(p.key != "water")
@@ -285,9 +301,8 @@ def populate_sources(w, assignments, states, allowances, stocks):
             stock.setEnabled(False)
         stock.setAccessibleName(f"Stock for {p.label}")
         first.addWidget(stock, 1)
-        second = first if w.width() >= 1100 else QHBoxLayout()
-        if second is not first:
-            layout.addLayout(second)
+        second = QHBoxLayout()
+        box.fields.addLayout(second)
         second.addWidget(QLabel("Recipe mL"))
         volume = number(0, -1, 100000, 2, " mL")
         volume.setSpecialValueText("Not tracked")
@@ -388,6 +403,9 @@ def populate_sources(w, assignments, states, allowances, stocks):
         fraction.valueChanged.connect(explain)
         explain(0)
         toggle = QCheckBox("Recipe defaults")
+        toggle.setAccessibleName("Recipe defaults for " + p.label)
+        enabled.setAccessibleName("Enable " + p.label)
+        condition.setAccessibleName(f"Inspect {p.label} tube")
         toggle.toggled.connect(details.setVisible)
         layout.addWidget(toggle)
         layout.addWidget(details)
