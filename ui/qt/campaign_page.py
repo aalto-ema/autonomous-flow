@@ -81,6 +81,9 @@ class CampaignPage(QWidget):
         self.setup_note = QLabel("Load the setup before defining bounds.")
         self.setup_note.setWordWrap(True)
         layout.addWidget(self.setup_note)
+        self.change_note = QLabel()
+        self.change_note.setWordWrap(True)
+        layout.addWidget(self.change_note)
         self.bounds = QTableWidget(0, 5)
         self.bounds.setHorizontalHeaderLabels(
             ["Vary", "Condition", "Fixed / current", "Lower limit", "Upper limit"]
@@ -232,13 +235,7 @@ class CampaignPage(QWidget):
             reset.setToolTip(
                 "Discard the unfinished virtual sample, retain bottles and saved results, and mark virtual lines air-filled."
             )
-            reset.triggered.connect(
-                lambda: self.w.call(
-                    "engine",
-                    "reset_stopped_simulation",
-                    callback=lambda _: self.finished(),
-                )
-            )
+            reset.triggered.connect(self.w.reset_simulation)
         exclude = recovery.addAction("Exclude interrupted campaign run…")
         exclude.triggered.connect(self.exclude_interrupted)
         wash = recovery.addAction("Wash / empty lines…")
@@ -345,6 +342,8 @@ class CampaignPage(QWidget):
         try:
             if self.w.configuration is None or self.w.dirty:
                 raise ValueError("Save source assignments first.")
+            if not self.w.queue.rowCount():
+                raise ValueError("Add a recipe first.")
             method = self.w.method.settings()
             protocol = self.w.protocol_parameters()
             protocol.pop("measurement_settings")
@@ -410,6 +409,7 @@ class CampaignPage(QWidget):
                     is_fraction or not self.w.variable_stocks and key == "potential_v"
                 )
                 self.bounds.setCellWidget(row, 0, check)
+                check.toggled.connect(self.w.drafts.changed)
                 self.bounds.setItem(row, 1, QTableWidgetItem(label))
                 self.bounds.setItem(row, 2, QTableWidgetItem(f"{value:g}"))
                 for col, val in [(3, low), (4, high)]:
@@ -428,13 +428,15 @@ class CampaignPage(QWidget):
                     field.setEnabled(check.isChecked())
                     check.toggled.connect(field.setEnabled)
                     self.bounds.setCellWidget(row, col, field)
+                    field.valueChanged.connect(self.w.drafts.changed)
                 for col in (1, 2):
                     cast(QTableWidgetItem, self.bounds.item(row, col)).setFlags(
                         cast(QTableWidgetItem, self.bounds.item(row, col)).flags()
                         & ~Qt.ItemFlag.ItemIsEditable
                     )
             self.setup_note.setText(
-                summary(method)
+                "Recipe 1 · Default method · "
+                + summary(method)
                 + " · Unchecked conditions stay at the displayed fixed values. Limits are operator-defined, not chemically certified safe limits."
             )
             ca = self.base["method"] == "chronoamperometry"
@@ -456,13 +458,16 @@ class CampaignPage(QWidget):
             self.target_potential.setEnabled(not ca)
             self.branch.setEnabled(not ca)
             self.update_ca_fields()
+            self.w.drafts.changed()
             self.update_actions()
         except Exception as exc:
             self.status.setText(str(exc))
 
-    def spec(self):
+    def check_inputs(self):
         if self.base is None:
             raise ValueError("Load the setup first.")
+        if not self.w.queue.rowCount():
+            raise ValueError("Setup changed. Add a recipe before loading.")
         if self.w.dirty or self.w.configuration.revision != self.revision:
             raise ValueError(
                 "Bottle configuration changed. Reload setup before starting."
@@ -483,6 +488,13 @@ class CampaignPage(QWidget):
                 self.base["settings"] | self.base["protocol"] | self.base["fractions"]
             ).get(key)
         ]
+        if (
+            self.base["method"]
+            != ["chronoamperometry", "cyclic_voltammetry", "linear_sweep_voltammetry"][
+                self.w.method.kind.currentIndex()
+            ]
+        ):
+            changed.append("method")
         if changed or fractions.keys() != self.base["fractions"].keys():
             raise ValueError(
                 "Setup changed. Reload bottles and measurement settings before starting. Check "
@@ -490,6 +502,16 @@ class CampaignPage(QWidget):
                     key.replace("_", " ") for key in changed or ["first recipe"]
                 )
             )
+
+    def stale(self):
+        try:
+            self.check_inputs()
+            return ""
+        except (ValueError, RuntimeError, AttributeError, TypeError) as exc:
+            return str(exc)
+
+    def spec(self):
+        self.check_inputs()
         spec = json.loads(json.dumps(self.base))
         spec.update(
             initial_runs=self.initial.value(),
@@ -693,8 +715,12 @@ class CampaignPage(QWidget):
             or "command-run_campaign" in self.w.pending
         )
         live = busy and status == "running"
+        reason = self.stale() if self.base else ""
+        self.change_note.setText(reason)
+        self.change_note.setVisible(bool(reason))
         enabled = {
             "Start new campaign": self.base is not None
+            and not reason
             and not busy
             and status not in {"paused", "running"},
             "Resume campaign": not busy

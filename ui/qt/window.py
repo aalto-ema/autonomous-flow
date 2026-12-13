@@ -355,6 +355,9 @@ class MainWindow(QMainWindow):
         self.sidebar_toggle.setText(
             "Hide sidebar" if not self.navigation.isHidden() else "Show sidebar"
         )
+        from ui.qt.drafts import Drafts
+
+        self.drafts = Drafts(self)
         self.reload_sources()
         self.poll()
 
@@ -544,6 +547,11 @@ class MainWindow(QMainWindow):
                 self.button("Connect simulated instruments", self.connect_simulated)
             )
 
+        self.restore_button = self.button(
+            "Continue saved draft", lambda: self.drafts.restore()
+        )
+        workspace.addWidget(self.restore_button)
+        self.draft_info = self.note(workspace, "")
         self.state_details = QLabel()
         self.state_details.setWordWrap(True)
         workspace.addWidget(self.state_details)
@@ -614,6 +622,8 @@ class MainWindow(QMainWindow):
             self._closed_ready = True
             self.close()
 
+        if self.drafts.timer.isActive():
+            self.drafts.save()
         self.run("switch-workspace", switch, ready)
 
     def connect_simulated(self):
@@ -742,7 +752,12 @@ class MainWindow(QMainWindow):
         self.source_hint.setText(
             f"Saved · {enabled_count} enabled stock(s) available in Experiments. Water fills the remaining mixture volume."
         )
+        self.drafts.loading = True
         self.update_queue_columns()
+        self.drafts.loading = False
+        self.drafts.ready = True
+        if changed_revision:
+            self.drafts.changed()
         if getattr(self, "_control_demo", False) and self.variable_stocks:
             self._control_demo = False
             cast(QDoubleSpinBox, self.queue.cellWidget(0, 1)).setValue(0.6)
@@ -1237,6 +1252,9 @@ class MainWindow(QMainWindow):
         self.displacement.setEnabled(stopped and self.count.value() > 1)
 
     def invalidate_plan(self, *args):
+        if hasattr(self, "drafts"):
+            self.drafts.changed()
+            self.campaign_page.update_actions()
         self.plans = ()
         self.draft_revision = getattr(self, "draft_revision", 0) + 1
         if hasattr(self, "plan_summary"):
@@ -3301,6 +3319,8 @@ class MainWindow(QMainWindow):
         self.timer.stop()
         self.campaign_page.timer.stop()
         self.reconnect_button.hide()
+        if self.drafts.timer.isActive():
+            self.drafts.save()
         self.settings.setValue("geometry", self.saveGeometry())
 
         def done(_):

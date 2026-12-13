@@ -4,6 +4,45 @@ from ui.qt.workflow import status
 
 
 class Operator(unittest.TestCase):
+    def test_design_roundtrip(self):
+        import time, tempfile
+        from PySide6.QtWidgets import QApplication
+        from engine.process import EngineClient
+        from ui.qt.window import MainWindow
+
+        app = QApplication.instance() or QApplication([])
+
+        def wait(predicate):
+            deadline = time.monotonic() + 15
+            while not predicate() and time.monotonic() < deadline:
+                app.processEvents()
+                time.sleep(0.01)
+            self.assertTrue(predicate())
+
+        with tempfile.TemporaryDirectory() as root:
+            client = EngineClient(root, simulate=True)
+            w = MainWindow(client)
+            try:
+                wait(lambda: w.configuration and not w.pending)
+                w.simulation_example(control=True)
+                p = w.campaign_page
+                wait(lambda: p.base and not w.pending)
+                p.total.setValue(15)
+                w.drafts.save()
+                w.method.inputs[0]["potential_v"].setValue(0.35)
+                self.assertFalse(p.actions_by_name["Start new campaign"].isEnabled())
+                p.total.setValue(8)
+                w.free_waste.setValue(250)
+                w.drafts.restore()
+                self.assertEqual(p.total.value(), 15, w.message.text())
+                self.assertFalse(w.plans)
+                self.assertEqual(w.free_waste.value(), 0)
+                self.assertEqual(p.spec()["settings"]["potential_v"], 0.45)
+            finally:
+                w._closed_ready = True
+                w.close()
+                client.close()
+
     def test_interruption_overrides_queue(self):
         e = SimpleNamespace(
             workflow_phase="recovery_required",

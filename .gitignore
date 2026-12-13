@@ -63,3 +63,12 @@ campaign.tmp
 campaigns/
 instrument-profile.json
 instrument-profile.tmp
+
+# Operator workspaces
+working-design.*
+operator-*.json
+laboratory-profiles/
+experiment-templates.json
+plumbing.json
+apparatus-*.json
+simulation-pacing.json

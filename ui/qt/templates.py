@@ -80,25 +80,7 @@ def save_template(w):
             != QMessageBox.StandardButton.Yes
         ):
             return
-        templates[name.strip()] = {
-            "sources": w.recipe_sources(),
-            "method": w.method.kind.currentIndex(),
-            "settings": asdict(w.method.settings()),
-            "workflow": w.workflow.currentIndex(),
-            "handling": {key: getattr(w, key).value() for key in HANDLING},
-            "water": w.water.currentIndex(),
-            "rows": [
-                [
-                    w.queue.item(r, 0).text(),
-                    [
-                        w.queue.cellWidget(r, c).value()
-                        for c in range(1, w.queue.columnCount())
-                    ],
-                    row_payload(w, r),
-                ]
-                for r in range(w.queue.rowCount())
-            ],
-        }
+        templates[name.strip()] = capture(w)
         write_templates(w, templates)
         w.message.setText(
             "Complete batch template saved. Physical readiness and bottle volumes are not stored."
@@ -170,17 +152,7 @@ def browse_templates(w):
             != QMessageBox.StandardButton.Yes
         ):
             return
-        w.method.adopt(w.method.definitions[t["method"]][1](**t["settings"]))
-        w.workflow.setCurrentIndex(t["workflow"])
-        for key in HANDLING:
-            getattr(w, key).setValue(t["handling"][key])
-        w.water.setCurrentIndex(t["water"])
-        w.queue.setRowCount(0)
-        for row in t["rows"]:
-            w.append_recipe(*row)
-        w.invalidate_plan()
-        w.go(2)
-        w.experiment_tabs.setCurrentIndex(0)
+        restore(w, t)
         dialog.accept()
 
     buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(apply)
@@ -266,3 +238,46 @@ def create_series(w):
 
     buttons.accepted.connect(apply)
     dialog.exec()
+
+
+def capture(w):
+    return {
+        "sources": w.recipe_sources(),
+        "method": w.method.kind.currentIndex(),
+        "settings": asdict(w.method.settings()),
+        "workflow": w.workflow.currentIndex(),
+        "handling": {key: getattr(w, key).value() for key in HANDLING},
+        "water": w.water.currentIndex(),
+        "rows": [
+            [
+                w.queue.item(r, 0).text(),
+                [
+                    w.queue.cellWidget(r, c).value()
+                    for c in range(1, w.queue.columnCount())
+                ],
+                row_payload(w, r),
+            ]
+            for r in range(w.queue.rowCount())
+        ],
+    }
+
+
+def restore(w, t):
+    if w.dirty or tuple(map(tuple, t["sources"])) != w.recipe_sources():
+        raise ValueError("Restore the saved ports, stocks and fixed shares first.")
+    if any(
+        len(r[1]) != len(w.variable_stocks) or any(not 0 <= v <= 1 for v in r[1])
+        for r in t["rows"]
+    ):
+        raise ValueError("Invalid saved shares")
+    w.method.adopt(w.method.definitions[t["method"]][1](**t["settings"]))
+    w.workflow.setCurrentIndex(t["workflow"])
+    for key in HANDLING:
+        getattr(w, key).setValue(t["handling"][key])
+    w.water.setCurrentIndex(t["water"])
+    w.queue.setRowCount(0)
+    for row in t["rows"]:
+        w.append_recipe(*row)
+    w.invalidate_plan()
+    w.go(2)
+    w.experiment_tabs.setCurrentIndex(0)
