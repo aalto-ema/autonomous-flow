@@ -20,7 +20,7 @@ from ui.qt.widgets import CurrentPageTabs, FractionInput, number
 
 def build_setup(w):
     layout = w.layouts[1]
-    tabs = CurrentPageTabs()
+    tabs = w.lab_tabs = CurrentPageTabs()
     layout.addWidget(tabs, 1)
     sources = QWidget()
     source_layout = QVBoxLayout(sources)
@@ -35,7 +35,7 @@ def build_setup(w):
     actions.addWidget(w.button("Save assignments", w.save_sources, primary=True))
     actions.addWidget(w.button("Reload", w.reload_sources, control=True))
     actions.addStretch()
-    scroll = QScrollArea()
+    scroll = w.stock_scroll = QScrollArea()
     scroll.setWidgetResizable(True)
     scroll.setMinimumHeight(280)
     w.sources = QWidget()
@@ -99,16 +99,39 @@ def build_setup(w):
         apparatus_layout,
         "Code-derived plumbing: the syringe inlet connects to the selector common line. Bottles, mixing vessel, flow cell and selector waste each occupy their own selector port. The syringe outlet and cell effluent discharge separately to waste. Dashed links are electrical.",
     )
-    apparatus_layout.addWidget(
-        ApparatusView(
-            w.plumbing,
-            layout_path=w.client.root / "apparatus-layout.json",
-            editable=True,
-        )
+    w.lab_view = ApparatusView(
+        w.plumbing, layout_path=w.client.root / "apparatus-layout.json", editable=True
     )
+    apparatus_layout.addWidget(w.lab_view)
+
+    def inspect(key):
+        port = next((p for p in w.plumbing.liquid_sources if p.key == key), None)
+        if port and port.number in w.source_widgets:
+            w.lab(0)
+            field = w.source_widgets[port.number][1 if port.key != "water" else 2]
+            w.stock_scroll.ensureWidgetVisible(field)
+            field.setFocus()
+        elif key in ("selector", "air"):
+            w.configure_ports()
+        elif key == "emstat":
+            w.lab(1)
+        elif key in ("waste", "cell_waste", "outlet_waste"):
+            w.go(2)
+            w.experiment_tabs.setCurrentIndex(2)
+            w.free_waste.setFocus()
+        else:
+            w.lab(3)
+            c = w.calibration_page
+            c.steps.setCurrentIndex(0 if key in ("pump", "pump_valve") else 1)
+            for i, t in enumerate(c.data.get("targets", [])):
+                if key in t["key"] or key.replace("_", " ") in t["label"].lower():
+                    c.route.setCurrentIndex(i)
+                    break
+
+    w.lab_view.diagram.inspect = inspect
     w.note(
         apparatus_layout,
-        "Drag components to arrange the diagram. The drawing shows tubing, not simultaneous open paths: the selector connects one port at a time. Editing this map does not change device commands.",
+        "Click a component to inspect it. Drag to arrange. The drawing shows tubing, not simultaneous open paths: the selector connects one port at a time. Editing this map does not change device commands.",
     )
 
     def edit_connections():
@@ -135,6 +158,33 @@ def build_setup(w):
     apparatus_layout.addWidget(
         w.button("Edit apparatus / add source…", w.configure_ports, primary=True)
     )
+    profiles = QHBoxLayout()
+    apparatus_layout.addLayout(profiles)
+
+    def save_profile():
+        from PySide6.QtWidgets import QFileDialog
+        from dataclasses import asdict
+        import json
+        from pathlib import Path
+
+        path, _ = QFileDialog.getSaveFileName(
+            w, "Save laboratory profile", "plumbing-profile.json", "JSON (*.json)"
+        )
+        if path:
+            try:
+                Path(path).write_text(json.dumps(asdict(w.plumbing), indent=2))
+            except OSError as exc:
+                w.message.setText(str(exc))
+            else:
+                w.message.setText(
+                    "Plumbing and route volumes saved. Stock and line states are separate."
+                )
+
+    profiles.addWidget(w.button("Save plumbing profile…", save_profile, control=True))
+    profiles.addWidget(
+        w.button("Load profile for review…", lambda: w.configure_ports(load=True))
+    )
+    profiles.addStretch()
     apparatus_layout.addStretch()
     from ui.qt.calibration_page import CalibrationPage
 
@@ -198,7 +248,7 @@ def build_setup(w):
             )
         )
         sim.addStretch()
-    layout.addWidget(w.button("Continue to experiments", lambda: w.go(2), control=True))
+    layout.addWidget(w.button("Continue to design", lambda: w.go(2), control=True))
 
 
 def populate_sources(w, assignments, states, allowances, stocks):
@@ -235,9 +285,10 @@ def populate_sources(w, assignments, states, allowances, stocks):
             stock.setEnabled(False)
         stock.setAccessibleName(f"Stock for {p.label}")
         first.addWidget(stock, 1)
-        second = QHBoxLayout()
-        layout.addLayout(second)
-        second.addWidget(QLabel("Usable for recipes"))
+        second = first if w.width() >= 1100 else QHBoxLayout()
+        if second is not first:
+            layout.addLayout(second)
+        second.addWidget(QLabel("Recipe mL"))
         volume = number(0, -1, 100000, 2, " mL")
         volume.setSpecialValueText("Not tracked")
         remaining = (
@@ -320,7 +371,7 @@ def populate_sources(w, assignments, states, allowances, stocks):
         form.addRow("Constant percentage", fraction)
         explanation = QLabel()
         explanation.setWordWrap(True)
-        layout.addWidget(explanation)
+        form.addRow(explanation)
 
         def explain(
             _, choice=policy, amount=fraction, label=explanation, water=p.key == "water"

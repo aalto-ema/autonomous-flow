@@ -20,6 +20,7 @@ class PlumbingDrawing(QWidget):
         )
         self.editable = editable
         self.reduced_motion = False
+        self.inspect = None
         self.dragging = None
         self.layout_stamp = None
         self.setMinimumWidth(740)
@@ -132,6 +133,7 @@ class PlumbingDrawing(QWidget):
         if not self.editable:
             return super().mousePressEvent(event)
         x, y = self.diagram_point(event)
+        self.press = event.position()
         self.dragging = next(
             (
                 key
@@ -153,6 +155,15 @@ class PlumbingDrawing(QWidget):
             self.update()
 
     def mouseReleaseEvent(self, event):
+        if (
+            self.dragging
+            and self.inspect
+            and (event.position() - self.press).manhattanLength() < 4
+        ):
+            key = self.dragging
+            self.dragging = None
+            self.inspect(key)
+            return
         if self.dragging and self.layout_path:
             try:
                 temp = self.layout_path.with_suffix(".tmp")
@@ -285,6 +296,7 @@ class ApparatusView(QWidget):
         self.diagram = PlumbingDrawing(
             profile, layout_path=old.layout_path, editable=old.editable
         )
+        self.diagram.inspect = old.inspect
         self.diagram.reduced_motion = old.reduced_motion
         layout = self.layout()
         assert layout is not None

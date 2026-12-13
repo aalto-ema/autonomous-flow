@@ -80,6 +80,8 @@ _POLL_TASKS = frozenset({"snapshot", "events", "live-points", "campaign-status"}
 
 class MainWindow(QMainWindow):
     # Constructed by the setup/results page builders.
+    lab_tabs: QTabWidget
+    lab_view: ApparatusView
     calibration_page: CalibrationPage
     selection_timer: QTimer
     port_count_note: QLabel
@@ -102,10 +104,10 @@ class MainWindow(QMainWindow):
     result_plot_hint: QLabel
 
     page_names = [
-        "Overview",
-        "Setup",
-        "Experiments",
-        "Run",
+        "Home",
+        "Laboratory",
+        "Design",
+        "Monitor",
         "Results",
         "Maintenance",
         "Manual controls",
@@ -213,23 +215,13 @@ class MainWindow(QMainWindow):
         outer.addWidget(split, 1)
         self.navigation = QListWidget()
         self.navigation.setObjectName("navigation")
-        for page in (0, 2, 8, 3, 4, 1, 5, 6, 7):
+        for page in (0, 2, 3, 4, 1, 5):
             self.navigation.addItem(self.page_names[page])
             self.navigation.item(self.navigation.count() - 1).setData(
                 Qt.ItemDataRole.UserRole, page
             )
         for row, symbol in enumerate(
-            (
-                "complete",
-                "prepare",
-                "condition",
-                "measure",
-                "flow",
-                "select",
-                "rinse_cell",
-                "aspirate",
-                "wait",
-            )
+            ("complete", "prepare", "measure", "flow", "select", "rinse_cell")
         ):
             self.navigation.item(row).setIcon(icon(symbol))
         self.navigation.setHorizontalScrollBarPolicy(
@@ -255,13 +247,29 @@ class MainWindow(QMainWindow):
             layout.setSpacing(5)
             heading = QLabel(title)
             heading.setStyleSheet("font-size:20px; font-weight:650;")
-            if title == "Experiments":
+            if title == "Design":
                 self.experiment_header = QHBoxLayout()
                 self.experiment_header.addWidget(heading)
                 self.experiment_header.addStretch()
                 layout.addLayout(self.experiment_header)
             else:
-                layout.addWidget(heading)
+                heading_row = QHBoxLayout()
+                heading_row.addWidget(heading)
+                heading_row.addStretch()
+                for target, label in {
+                    8: [(2, "Back to design"), (3, "Monitor")],
+                    3: [(8, "Campaign progress")],
+                    5: [(6, "Manual controls")],
+                    6: [(5, "Back to maintenance")],
+                }.get(len(self.layouts) - 1, []):
+                    heading_row.addWidget(
+                        self.button(
+                            label,
+                            lambda checked=False, n=target: self.go(n),
+                            control=True,
+                        )
+                    )
+                layout.addLayout(heading_row)
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -271,6 +279,9 @@ class MainWindow(QMainWindow):
             lambda row: self.pages.setCurrentIndex(
                 self.navigation.item(row).data(Qt.ItemDataRole.UserRole)
             )
+        )
+        self.navigation.itemClicked.connect(
+            lambda item: self.pages.setCurrentIndex(item.data(Qt.ItemDataRole.UserRole))
         )
         self.navigation.setCurrentRow(0)
         self.activity = QWidget()
@@ -312,6 +323,9 @@ class MainWindow(QMainWindow):
             )
         )
         self.addAction(refresh)
+        help_action = self.menuBar().addAction("Help")
+        help_action.setShortcut(QKeySequence("F1"))
+        help_action.triggered.connect(lambda: self.go(7))
         theme = self.menuBar().addMenu("View")
         dark = QAction("Dark appearance", self)
         dark.setCheckable(True)
@@ -523,10 +537,26 @@ class MainWindow(QMainWindow):
         self.update_buttons()
 
     def go(self, index):
+        parent = {8: 2, 6: 5, 7: 0}.get(index, index)
         for row in range(self.navigation.count()):
-            if self.navigation.item(row).data(Qt.ItemDataRole.UserRole) == index:
+            if self.navigation.item(row).data(Qt.ItemDataRole.UserRole) == parent:
                 self.navigation.setCurrentRow(row)
                 break
+        self.pages.setCurrentIndex(index)
+
+    def lab(self, index):
+        self.go(1)
+        self.lab_tabs.setCurrentIndex(index)
+        area = cast(QScrollArea, self.pages.currentWidget())
+        area.verticalScrollBar().setValue(0)
+
+    def proceed(self):
+        if self.next_page_index == 1:
+            self.lab(self.next_tab)
+        elif self.next_page_index == -1:
+            self.simulation_example()
+        else:
+            self.go(self.next_page_index)
 
     def _overview(self):
         layout = self.layouts[0]
@@ -535,17 +565,16 @@ class MainWindow(QMainWindow):
         self.next_step.setWordWrap(True)
         workspace.addWidget(self.next_step)
         self.continue_button = self.button(
-            "Set up instruments",
-            lambda: self.go(self.next_page_index),
-            primary=True,
-            control=True,
+            "Set up instruments", self.proceed, primary=True, control=True
         )
+        self.next_tab = 1
         self.next_page_index = 1
         workspace.addWidget(self.continue_button)
         if self.client.info["simulation"]:
-            workspace.addWidget(
-                self.button("Connect simulated instruments", self.connect_simulated)
+            self.connect_demo = self.button(
+                "Connect simulated instruments", self.connect_simulated
             )
+            workspace.addWidget(self.connect_demo)
 
         self.restore_button = self.button(
             "Continue saved draft", lambda: self.drafts.restore()
@@ -555,6 +584,19 @@ class MainWindow(QMainWindow):
         self.state_details = QLabel()
         self.state_details.setWordWrap(True)
         workspace.addWidget(self.state_details)
+        lab = self.group("Laboratory readiness", layout)
+        self.health = self.note(lab, "Checking sources…")
+        links = QHBoxLayout()
+        lab.addLayout(links)
+        for idx, name in enumerate(
+            ("Bottles", "Connections", "Plumbing", "Calibration")
+        ):
+            links.addWidget(
+                self.button(
+                    name, lambda checked=False, i=idx: self.lab(i), control=True
+                )
+            )
+        links.addStretch()
         shortcuts = self.group("Start with a saved experiment", layout)
         self.note(
             shortcuts,
@@ -568,6 +610,7 @@ class MainWindow(QMainWindow):
         )
         if self.client.info["simulation"]:
             example = self.group("Explore without instruments", layout)
+            self.examples = cast(QWidget, example.parentWidget())
             self.note(
                 example,
                 "Load a water-only example, review it and watch the same protocol used by the instruments. Generated data stays in this simulation workspace.",
@@ -653,13 +696,15 @@ class MainWindow(QMainWindow):
 
         self.run("connect-simulated-instruments", connect, connected)
 
-    def configure_ports(self):
+    def configure_ports(self, *, load=False):
         from ui.qt.setup_editor import SetupEditor
 
         from config.plumbing_profile import parse_plumbing
 
         draft = getattr(self, "_port_draft", None)
         dialog = SetupEditor(parse_plumbing(draft) if draft else self.plumbing, self)
+        if load:
+            dialog.import_draft()
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
@@ -738,6 +783,7 @@ class MainWindow(QMainWindow):
         )
         previous_sources = self.recipe_sources()
         self.configuration = config
+        self.allowances = allowances
         self.stocks = stocks
         self.substances = substances
         states = {p.selector_port: p.status for p in snapshot.priming}
@@ -3078,8 +3124,104 @@ class MainWindow(QMainWindow):
                 "Plan an experiment",
                 "Choose a measurement and review the liquid delivery plan.",
             )
+        self.next_tab = 1
+        data = self.calibration_page.data or {}
+        enabled = (
+            [x for x in self.configuration.entries if x.enabled]
+            if self.configuration
+            else []
+        )
+        unknown = [
+            str(p.selector_port)
+            for p in e.priming
+            if p.status == "unknown"
+            and any(x.selector_port == p.selector_port for x in enabled)
+        ]
+        amounts = getattr(self, "allowances", {})
+        inventory = " · ".join(
+            f"Port {x.selector_port} "
+            + (
+                f"{amounts[x.source_stock_id]:g} mL"
+                if x.source_stock_id in amounts
+                else "untracked"
+            )
+            for x in enabled
+        )
+        evidence = data.get("active_evidence") or {}
+        self.health.setText(
+            f"{len(self.plumbing.selector_ports)} ports assigned · "
+            + (
+                "Inspect lines " + ", ".join(unknown)
+                if unknown
+                else "No unknown enabled lines"
+            )
+            + " · "
+            + (
+                "Waste space unchecked"
+                if not self.free_waste.value()
+                else f"Waste space entered {self.free_waste.value():g} mL"
+            )
+            + "\nSyringe "
+            + str(data.get("active_capacity_ml", "—"))
+            + " mL · "
+            + (
+                "Verified " + str(evidence["verified_at"])[:10]
+                if evidence.get("verified_at")
+                else "No verification recorded"
+            )
+            + "\nRecipe allowances · "
+            + inventory
+        )
+        if s.simulation:
+            self.connect_demo.setVisible(not (s.runze_connected and s.emstat_connected))
+            self.examples.setVisible(
+                not s.busy
+                and e.workflow_phase in {"ready", "complete", "inactive"}
+                and not data.get("restore_required")
+            )
+        if (
+            not s.busy
+            and e.manual_play_state == "inactive"
+            and e.workflow_phase != "recovery_required"
+        ):
+            if data.get("restore_required"):
+                page, action, hint, self.next_tab = (
+                    1,
+                    "Continue calibration",
+                    "Finish the water path before planning.",
+                    3,
+                )
+            elif (
+                page == 1
+                and s.simulation
+                and not s.runze_connected
+                and not s.emstat_connected
+            ):
+                page, action, hint = (
+                    -1,
+                    "Run a practice experiment",
+                    "Load the water blank and review it before starting.",
+                )
+            elif page == 2 and (self.dirty or unknown):
+                page, action, hint, self.next_tab = (
+                    1,
+                    "Check bottles",
+                    "Save assignments and inspect unknown lines.",
+                    0,
+                )
+            elif page == 2 and e.workflow_phase not in {
+                "ready",
+                "complete",
+                "inactive",
+            }:
+                page, action, hint = (
+                    5,
+                    "Review maintenance",
+                    "Finish the current operation before starting another.",
+                )
         self.next_page_index = page
         self.continue_button.setText(action)
+        self.continue_button.setAccessibleName(action)
         self.next_step.setText(hint)
         self.recovery_group.setVisible(
             e.workflow_phase == "recovery_required"
@@ -3114,6 +3256,8 @@ class MainWindow(QMainWindow):
             )
         )
         self.update_buttons()
+        if self.pages.currentIndex() == 1 and self.lab_tabs.currentIndex() == 2:
+            self.lab_view.show_snapshot(s)
         if s.measurement.measurement_id and (
             self.pages.currentIndex() == 3 or self.campaign_page.live_visible()
         ):

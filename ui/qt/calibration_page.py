@@ -633,6 +633,26 @@ class CalibrationPage(QWidget):
             self.status.setText(
                 "Calibration water path active · finish the purge in step 5 before experiments"
             )
+        count = sum(
+            r["kind"] == "syringe"
+            and not r["verification"]
+            and r["status"] == "measured"
+            for r in data["runs"]
+        )
+        hint = (
+            "Record the cylinder reading"
+            if pending
+            else "Collect under syringe OUT"
+            if prepared and prepared["kind"] == "syringe"
+            else "Collect at the vessel inlet"
+            if prepared
+            else "Check equipment and routing"
+        )
+        self.status.setText(
+            self.status.text()
+            + f"\nActive {data['active_capacity_ml']:.4f} mL/stroke · {count} baseline readings in session · "
+            + hint
+        )
         self.update_controls()
 
     def pending_reading(self):
