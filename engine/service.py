@@ -801,10 +801,23 @@ class ExperimentEngine:
 
         return exclude_interrupted_run(self)
 
-    def run_campaign(self, *, spec=None, resume=False, finish_current=False):
+    def estimate_campaign(self, *, spec):
+        from engine.campaign import estimate
+
+        return estimate(self, spec)
+
+    def run_campaign(
+        self, *, spec=None, resume=False, finish_current=False, waste_space_ml=None
+    ):
         from engine.campaign import run
 
-        return run(self, spec, resume=resume, finish_current=finish_current)
+        return run(
+            self,
+            spec,
+            resume=resume,
+            finish_current=finish_current,
+            waste_space_ml=waste_space_ml,
+        )
 
     def run_queue(
         self, *, plans=None, resume=False, _preserve_signals=False, waste_space_ml=None

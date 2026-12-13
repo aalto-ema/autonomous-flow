@@ -513,7 +513,68 @@ def record(engine, state):
     save(engine, state)
 
 
-def run(engine, spec=None, *, resume=False, finish_current=False):
+def estimate(engine, spec):
+    """Sample feasible conditions without motion or updating the campaign."""
+    from engine.preflight import rehearse
+
+    spec = validate(engine, spec)
+    values = [[v[key] for v in spec["variables"]] for key in ("low", "high")]
+    from itertools import islice
+
+    values.extend(
+        x
+        for x, _, _ in islice(
+            rank_candidates(
+                spec["variables"],
+                [],
+                seed=spec["seed"],
+                mode=spec["mode"],
+                initial=True,
+                fraction_budget=spec["fraction_budget"],
+                exact=spec["exact_fractions"],
+            ),
+            20,
+        )
+    )
+    totals = []
+    for x in values:
+        if engine._abort.is_set():
+            raise ValueError("Estimate cancelled")
+        try:
+            plan = build(engine, spec, x, "Resource estimate")
+        except (ValueError, RuntimeError):
+            continue
+        one = rehearse(engine, (plan,))
+        rest = rehearse(engine, (plan,), prime=False)
+        n = spec["total_runs"] - 1
+        totals.append(
+            {k: one[k] + n * rest[k] for k in ("waste_ml", "seconds")}
+            | {
+                "draws": {
+                    k: v + n * rest["draws"].get(k, 0) for k, v in one["draws"].items()
+                }
+            }
+        )
+    if not totals:
+        raise ValueError(
+            "No feasible examples. Check limits, bottle allowances and method."
+        )
+    return dict(
+        samples=len(totals),
+        waste=[f(t["waste_ml"] for t in totals) for f in (min, max)],
+        minutes=[f(t["seconds"] for t in totals) / 60 for f in (min, max)],
+        draws={
+            k: max(t["draws"].get(k, 0) for t in totals)
+            for k in {k for t in totals for k in t["draws"]}
+        },
+    )
+
+
+def run(engine, spec=None, *, resume=False, finish_current=False, waste_space_ml=None):
+    if waste_space_ml is not None and (
+        not math.isfinite(waste_space_ml) or waste_space_ml <= 0
+    ):
+        raise ValueError("Enter positive usable waste space after reserving a margin")
     if not engine.runze.connected or not engine.emstat.connected:
         raise ValueError(
             "Connect both the pump and electrochemical instrument before starting or resuming a campaign."
@@ -543,6 +604,8 @@ def run(engine, spec=None, *, resume=False, finish_current=False):
         ):
             raise ValueError("Finish recovery/cleanup before resuming the campaign.")
         state = old
+        if waste_space_ml is not None and not state.get("waste_blocked"):
+            raise ValueError("Only replace the waste budget at a resource pause.")
     else:
         if old and old["status"] not in {"completed", "failed", "stopped"}:
             raise ValueError(
@@ -565,6 +628,12 @@ def run(engine, spec=None, *, resume=False, finish_current=False):
             "status": "running",
             "message": "Starting a fresh campaign; no historical observations are used.",
         }
+        save(engine, state)
+    if waste_space_ml is not None:
+        state["waste_remaining_ml"] = waste_space_ml
+        state.setdefault("waste_checks", []).append(
+            [len(state["records"]), waste_space_ml]
+        )
         save(engine, state)
     if finish_current:
         engine._campaign_stop.set()
@@ -603,6 +672,20 @@ def run(engine, spec=None, *, resume=False, finish_current=False):
                 break
             if active["execution"] == "selected":
                 plan = _experiment_plan_from_payload(active["plan"])
+                cost = engine.preflight(plans=(plan,))
+                left = state.get("waste_remaining_ml")
+                if left is not None and left < cost["waste_ml"]:
+                    state.update(
+                        status="paused",
+                        waste_blocked=True,
+                        message=f"Next run needs {cost['waste_ml']:.3f} mL waste capacity. Check the container and resume with measured free space.",
+                    )
+                    break
+                state["waste_blocked"] = False
+                if left is not None:
+                    state["waste_remaining_ml"] = left - cost["waste_ml"]
+                active["estimated_draw_ml"] = cost["draws"]
+                active["estimated_waste_ml"] = cost["waste_ml"]
                 active["execution"] = "running"
                 save(engine, state)  # Durable intent precedes hardware commands.
                 engine.run_queue(plans=(plan,), _preserve_signals=True)

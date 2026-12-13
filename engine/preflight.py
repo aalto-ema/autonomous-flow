@@ -18,6 +18,7 @@ class Meter(SimulatedSyringe):
         self.seconds = 0.0
         self.peak = 0
         self.moves = 0
+        self.longest = 0.0
 
     def move_plunger_to_position(self, position, wait=True):
         self._validate_syringe_position(position)
@@ -26,9 +27,9 @@ class Meter(SimulatedSyringe):
             source = self.sources.get(self.selector.port)
             if source:
                 self.draws[source] += delta * self.ml_per_step
-        self.seconds += self.estimated_move_duration_s_from_steps(
-            abs(delta), rpm=self.rpm
-        )
+        duration = self.estimated_move_duration_s_from_steps(abs(delta), rpm=self.rpm)
+        self.seconds += duration
+        self.longest = max(self.longest, duration)
         self.peak = max(self.peak, position)
         self.position = position
         self.moves += 1
@@ -118,6 +119,7 @@ def rehearse(engine, plans, *, prime=True):
     return dict(
         seconds=meter.seconds,
         moves=meter.moves,
+        longest_move_s=meter.longest,
         draws=dict(meter.draws),
         waste_ml=sum(meter.draws.values()),
         peak_ml=meter.peak * meter.ml_per_step,

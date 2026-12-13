@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QMenu,
     QPushButton,
@@ -119,6 +120,21 @@ class CampaignPage(QWidget):
             counts.addWidget(field)
         counts.addStretch()
         layout.addLayout(counts)
+        budget_row = QHBoxLayout()
+        budget_row.addWidget(QLabel("Usable waste space"))
+        self.waste = number(0, 0, 100000, 2, " mL")
+        self.waste.setSpecialValueText("Unchecked")
+        self.waste.setAccessibleName("Campaign waste space after margin in mL")
+        self.waste.setMaximumWidth(145)
+        budget_row.addWidget(self.waste)
+        estimate = QPushButton("Estimate consumption")
+        estimate.clicked.connect(self.estimate)
+        budget_row.addWidget(estimate)
+        budget_row.addStretch()
+        layout.addLayout(budget_row)
+        self.forecast = QLabel()
+        self.forecast.setWordWrap(True)
+        layout.addWidget(self.forecast)
         self.setup_columns = QHBoxLayout()
         layout.addLayout(self.setup_columns)
         strategy = QFormLayout()
@@ -662,12 +678,33 @@ class CampaignPage(QWidget):
             "Stop requested: finish the current experiment and cleanup, then end the campaign."
         )
 
+    def estimate(self):
+        try:
+            spec = self.spec()
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+
+        def display(b):
+            if self.stale() or spec != self.spec():
+                return
+            self.forecast.setText(
+                f"Sampled {b['samples']} conditions · {b['minutes'][0]:.1f}–{b['minutes'][1]:.1f} min · {b['waste'][0]:.2f}–{b['waste'][1]:.2f} mL waste · maximum sampled draws "
+                + ", ".join(f"{k} {v:.2f} mL" for k, v in b["draws"].items())
+                + ". Estimates only. Reserve extra capacity."
+            )
+
+        self.w.call("engine", "estimate_campaign", {"spec": spec}, display)
+
     def start(self):
         try:
             spec = self.spec()
             self.sections.setCurrentIndex(1)
             self.w.call(
-                "engine", "run_campaign", {"spec": spec}, lambda _: self.finished()
+                "engine",
+                "run_campaign",
+                {"spec": spec, "waste_space_ml": self.waste.value() or None},
+                lambda _: self.finished(),
             )
         except Exception as exc:
             self.status.setText(str(exc))
@@ -688,10 +725,22 @@ class CampaignPage(QWidget):
             )
 
     def resume(self):
+        args = {"resume": True}
+        if self.state and self.state.get("waste_blocked"):
+            amount, ok = QInputDialog.getDouble(
+                self,
+                "Check waste",
+                "Measured usable free space after margin (mL)",
+                0,
+                0,
+                100000,
+                2,
+            )
+            if not ok or amount <= 0:
+                return
+            args["waste_space_ml"] = amount
         self.sections.setCurrentIndex(1)
-        self.w.call(
-            "engine", "run_campaign", {"resume": True}, lambda _: self.finished()
-        )
+        self.w.call("engine", "run_campaign", args, lambda _: self.finished())
 
     def finished(self):
         self.w.refresh_results()
@@ -763,6 +812,8 @@ class CampaignPage(QWidget):
             detail = f"\nBest mean {sum(r['target'] for r in group) / len(group):.5g} {unit} · {conditions}"
             if group[-1].get("replicate_sd") is not None:
                 detail += f" · SD {group[-1]['replicate_sd']:.3g} ({len(group)} runs)"
+        if state.get("waste_remaining_ml") is not None:
+            detail += f" · Waste space after reservations {state['waste_remaining_ml']:.2f} mL"
         targets = [r["target"] for r in state["records"]]
         if len(targets) > 1 and max(targets) - min(targets) < max(
             1e-9, abs(max(targets)) * 1e-6

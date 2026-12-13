@@ -1210,6 +1210,11 @@ class MainWindow(QMainWindow):
         self.batch_summary = self.note(layout, "One row prepares one fresh mixture.")
         layout.addStretch()
         layout = sections[2]
+        from ui.qt.resources import Budget
+
+        self.resources = Budget(self)
+        layout.addWidget(self.resources)
+        self.budget = None
         self.preview, self.preview_model = table(
             [
                 "Experiment",
@@ -1327,6 +1332,8 @@ class MainWindow(QMainWindow):
         self.plans = ()
         self.draft_revision = getattr(self, "draft_revision", 0) + 1
         if hasattr(self, "plan_summary"):
+            self.resources.hide()
+            self.budget = None
             self.plan_summary.setText(
                 "Inputs changed. Review the delivery plan again before starting."
             )
@@ -1914,6 +1921,7 @@ class MainWindow(QMainWindow):
             f"{len(plans)} experiment(s), {sum(p.total_mixture_volume_ml for p in plans):.3f} mL requested mixture total. Commanded volumes are nominal step conversions; delivery requires physical calibration. Priming and cleanup use additional liquid."
         )
         if budget:
+            self.resources.display(plans, budget)
             names = {
                 s.source_config_key: self.assigned_stock_name(s)
                 for s in plans[0].sources

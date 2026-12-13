@@ -160,6 +160,25 @@ class CampaignEngineTests(unittest.TestCase):
         self.directory.cleanup()
         self.env.stop()
 
+    def test_campaign_reserves_space_before_motion(self):
+        spec = campaign_spec()
+        forecast = self.engine.estimate_campaign(spec=spec)
+        self.assertGreater(forecast["waste"][0], 0)
+        state = self.engine.invoke(
+            "engine", "run_campaign", kwargs=dict(spec=spec, waste_space_ml=0.1)
+        )
+        self.assertTrue(state["waste_blocked"])
+        self.assertEqual(state["active"]["execution"], "selected")
+        self.assertFalse(state["records"])
+        state = self.engine.invoke(
+            "engine", "run_campaign", kwargs=dict(resume=True, waste_space_ml=500)
+        )
+        self.assertEqual(state["status"], "completed")
+        self.assertAlmostEqual(
+            500 - state["waste_remaining_ml"],
+            sum(r["estimated_waste_ml"] for r in state["records"]),
+        )
+
     def test_mixed_methods_are_planned_executed_and_restored(self):
         spec = campaign_spec()
         args = dict(spec["protocol"])

@@ -60,6 +60,7 @@ class Drafts:
 
     def changed(self, *_):
         if self.ready and not self.loading and not self.w.dirty:
+            self.w.campaign_page.forecast.clear()
             self.timer.start()
 
     def save(self):
