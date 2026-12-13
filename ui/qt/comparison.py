@@ -52,7 +52,9 @@ def report(path, figure, text, records, quality):
     )
 
 
-def analyze(ax, records, loaded, quality, baseline, window, average):
+def analyze(
+    ax, records, loaded, quality, baseline, window, average, *, simulation=False
+):
     ax.clear()
     ca = records[0][1].measurement_type == "chronoamperometry"
     ax.set_xlabel("Time (s)" if ca else "Potential (V)")
@@ -63,6 +65,9 @@ def analyze(ax, records, loaded, quality, baseline, window, average):
     lines = [
         "First current subtracted from each series" if baseline else "Original current"
     ]
+    if simulation:
+        ax.set_title("SIMULATED DATA", color="#935b08", fontsize=10)
+        lines.insert(0, "SIMULATED DATA")
     if window:
         lines.append(f"Time-weighted mean over {window[0]:g}–{window[1]:g} s")
     if average:
@@ -94,7 +99,7 @@ def analyze(ax, records, loaded, quality, baseline, window, average):
             groups.setdefault((identity, i, m.sequence_number), []).append((key, x, y))
             try:
 
-                def metric(kind, **opts):
+                def metric(kind, curve=curve, plan=plan, m=m, **opts):
                     return target_value(
                         [curve],
                         SimpleNamespace(**plan["measurement_settings"])
@@ -164,6 +169,7 @@ def open_review(w):
         )
         return
     root = w.client.root
+    simulation = bool(w.client.info["simulation"])
     try:
         quality = read(root, "quality")
     except (ValueError, OSError) as exc:
@@ -237,6 +243,7 @@ def open_review(w):
                     baseline.isChecked(),
                     span,
                     average.isChecked(),
+                    simulation=simulation,
                 )
             )
             canvas.draw_idle()
@@ -306,6 +313,7 @@ def open_review(w):
                             "display_current_uA",
                             "review",
                             "status",
+                            "simulation",
                         ]
                     )
                     for (_, m), data in zip(records, loaded, strict=True):
@@ -324,6 +332,7 @@ def open_review(w):
                                             "status", ""
                                         ),
                                         m.status,
+                                        simulation,
                                     ]
                                 )
             else:

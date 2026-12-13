@@ -41,6 +41,11 @@ class Operator(unittest.TestCase):
             (0, 2),
             True,
         )
+        sim = analyze(
+            fig.axes[0], records, data, {}, False, (0, 2), False, simulation=True
+        )
+        self.assertIn("SIMULATED DATA", sim)
+        self.assertEqual(fig.axes[0].get_title(), "SIMULATED DATA")
         self.assertIn("2 µA", text)
         self.assertIn("Mean ± SD for #0, #1", text)
         self.assertIn("bubble", text)
