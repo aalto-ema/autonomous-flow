@@ -275,9 +275,8 @@ def restore(w, t):
     for key in HANDLING:
         getattr(w, key).setValue(t["handling"][key])
     w.water.setCurrentIndex(t["water"])
-    w.queue.setRowCount(0)
-    for row in t["rows"]:
-        w.append_recipe(*row)
-    w.invalidate_plan()
+    from ui.qt.matrix import replace_rows
+
+    replace_rows(w, t["rows"])
     w.go(2)
     w.experiment_tabs.setCurrentIndex(0)

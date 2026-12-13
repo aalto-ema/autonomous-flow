@@ -4,6 +4,17 @@ from ui.qt.workflow import status
 
 
 class Operator(unittest.TestCase):
+    def test_batch(self):
+        from ui.qt.matrix import expand, validate
+
+        self.assertAlmostEqual(validate([20, 30], 10, None), 40)
+        for shares in ([float("nan")], [90, 30]):
+            with self.assertRaises(ValueError):
+                validate(shares, 0, None)
+        with self.assertRaises(ValueError):
+            validate([20], 0, 0.6)
+        self.assertEqual(len(expand([("a", [0.5], None)], 4, 2, ("ref", [0], None))), 6)
+
     def test_design_roundtrip(self):
         import time, tempfile
         from PySide6.QtWidgets import QApplication

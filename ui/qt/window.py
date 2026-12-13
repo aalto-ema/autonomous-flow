@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -1029,6 +1030,20 @@ class MainWindow(QMainWindow):
     def _experiments(self):
         outer = self.layouts[2]
         toolbar = self.experiment_header
+        menu = QMenu(self)
+        new = self.button("New experiment", lambda: None, control=True)
+        new.setMenu(menu)
+        toolbar.addWidget(new)
+        for label, action in (
+            ("Single experiment", lambda: self.new_design(False)),
+            ("Experimental series", lambda: self.new_design(True)),
+            ("Autonomous campaign", lambda: self.go(8)),
+            (
+                "Measurement only",
+                lambda: (self.go(6), self.manual_tabs.setCurrentIndex(1)),
+            ),
+        ):
+            menu.addAction(label).triggered.connect(action)
         toolbar.addWidget(self.button("Templates…", self.recall_recipe, control=True))
         toolbar.addWidget(self.button("Save batch as template…", self.save_recipe))
         from ui.qt.widgets import CurrentPageTabs
@@ -1062,6 +1077,9 @@ class MainWindow(QMainWindow):
         presets.addStretch()
         group = self.group("Measurement method", layout)
         self.method = MethodEditor()
+        from ui.qt.protocols import protocol_tools
+
+        protocol_tools(self, presets)
         protocol_row = QHBoxLayout()
         self.protocol_columns = protocol_row
         group.addLayout(protocol_row)
@@ -1153,6 +1171,9 @@ class MainWindow(QMainWindow):
         row.addWidget(self.button("Add mixture", self.add_queue))
         row.addWidget(self.button("Duplicate", self.duplicate_queue))
         row.addWidget(self.button("Series…", self.create_series))
+        from ui.qt.matrix import matrix
+
+        row.addWidget(self.button("Batch matrix…", lambda: matrix(self)))
         row.addWidget(self.button("Remove", self.remove_queue))
         row.addWidget(self.button("Undo", self.undo_queue))
         row.addStretch()
@@ -1298,6 +1319,8 @@ class MainWindow(QMainWindow):
         self.displacement.setEnabled(stopped and self.count.value() > 1)
 
     def invalidate_plan(self, *args):
+        if getattr(self, "bulk", False):
+            return
         if hasattr(self, "drafts"):
             self.drafts.changed()
             self.campaign_page.update_actions()
@@ -1393,6 +1416,11 @@ class MainWindow(QMainWindow):
                         validate_minimum_strokes(transfers, context[2], context[3])
                     except (ValueError, RuntimeError) as error:
                         lines.append(str(error))
+            if len(lines) > 5:
+                issues = [line for line in lines if "water " not in line]
+                lines = issues[:3] or [
+                    "All shares balance · Open Batch matrix to inspect water percentages."
+                ]
             self.fraction_note.setText("\n".join(lines))
             if hasattr(self, "batch_summary"):
                 count = self.count.value() if self.workflow.currentIndex() == 0 else 1
@@ -1541,6 +1569,22 @@ class MainWindow(QMainWindow):
             self.append_recipe(*removed)
             self.removed_recipe = None
 
+    def new_design(self, series):
+        from ui.qt.matrix import matrix, replace_rows
+
+        if series:
+            matrix(self)
+        elif (
+            QMessageBox.question(
+                self,
+                "Single experiment",
+                "Replace the current draft with one row using the current default method? Save a template first to keep this batch.",
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            replace_rows(self, [("S001", [0.0] * len(self.variable_stocks), None)])
+            self.experiment_tabs.setCurrentIndex(1)
+
     def create_series(self):
         from ui.qt.templates import create_series
 
@@ -1604,7 +1648,8 @@ class MainWindow(QMainWindow):
         cast(QTableWidgetItem, self.queue.item(r, 0)).setData(
             CONDITIONS_ROLE, conditions
         )
-        self.queue.selectRow(r)
+        if not getattr(self, "bulk", False):
+            self.queue.selectRow(r)
 
     def suggest_recipe(self):
         if not self.plans or not self.variable_stocks or self.configuration is None:
@@ -2842,7 +2887,7 @@ class MainWindow(QMainWindow):
         # The reviewed-stage controls are constructed by the experiment builder.
         stage_item = outer.takeAt(1)
         stages = stage_item.widget() if stage_item else None
-        tabs = QTabWidget()
+        tabs = self.manual_tabs = QTabWidget()
         outer.addWidget(tabs, 1)
         pump_page = QWidget()
         layout = QVBoxLayout(pump_page)
