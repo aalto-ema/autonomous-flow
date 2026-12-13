@@ -34,7 +34,20 @@ def build_results(w):
     w.search_timer.setInterval(250)
     w.search_timer.timeout.connect(w.filter_results)
     w.search.textChanged.connect(lambda: w.search_timer.start())
-    layout.addWidget(w.search)
+    from ui.qt import projects, comparison
+
+    tools = QHBoxLayout()
+    tools.addWidget(w.search, 1)
+    w.filters = {}
+    w.filter_button = w.button(
+        "Filters…", lambda: projects.filter_dialog(w), control=True
+    )
+    tools.addWidget(w.filter_button)
+    tools.addWidget(w.button("Repeat with edits…", w.repeat_result))
+    tools.addWidget(
+        w.button("Compare and report…", lambda: comparison.open_review(w), control=True)
+    )
+    layout.addLayout(tools)
     split = QSplitter()
     layout.addWidget(split, 1)
     master = QWidget()
@@ -100,7 +113,6 @@ def build_results(w):
     for title, action in (
         ("Export loaded measurement curves (CSV)…", w.export_curve),
         ("Export figure, data and metadata bundle…", w.export_bundle),
-        ("Repeat selected experiment…", w.repeat_result),
         ("Use selected measurement settings in a new draft", w.reuse_method),
         ("Open a standalone measurement session…", w.browse_sessions),
         (

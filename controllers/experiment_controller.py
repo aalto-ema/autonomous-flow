@@ -319,6 +319,7 @@ class ExperimentPlan:
     workflow_kind: ExperimentWorkflowKind = "continuous_flow"
     measurement_count: int = 1
     between_measurement_displacement_volume_ml: float | None = None
+    session: dict[str, str] | None = None
 
     def __post_init__(self) -> None:
         _validate_workflow(self.workflow_kind, self.measurement_count)
@@ -3860,6 +3861,7 @@ class ExperimentController:
 
 def _experiment_plan_to_payload(plan: ExperimentPlan) -> dict[str, object]:
     return {
+        **({"session": plan.session} if plan.session else {}),
         "version": 3,
         "workflow_kind": plan.workflow_kind,
         "measurement_count": plan.measurement_count,
@@ -4138,6 +4140,9 @@ def _experiment_plan_from_payload(payload: Mapping[str, object]) -> ExperimentPl
         between_measurement_displacement_volume_ml=_optional_mapping_float(
             payload, "between_measurement_displacement_volume_ml"
         ),
+        session={k: str(v) for k, v in _payload_mapping(payload, "session").items()}
+        if payload.get("session")
+        else None,
     )
 
 

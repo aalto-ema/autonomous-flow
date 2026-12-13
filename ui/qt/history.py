@@ -304,4 +304,10 @@ def result_label(run, measurement, date):
         name = f"{method} · {recipe}\n{name}"
     elif method not in name:
         name += f" · {method} · {recipe}"
+    if plan.session:
+        name = (
+            " / ".join(plan.session.get(k, "") for k in ("project", "session"))
+            + "\n"
+            + name
+        )
     return f"{name} · {date}"

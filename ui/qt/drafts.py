@@ -71,16 +71,24 @@ class Drafts:
             self.w.campaign_page.forecast.clear()
             self.timer.start()
 
+    def capture(self):
+        w = self.w
+        if w.dirty or not w.queue.rowCount():
+            raise ValueError("Save assignments and add a recipe first.")
+        data = templates.capture(w)
+        data["version"] = 1
+        data["session"] = dict(w.session)
+        if w.campaign_page.base and not w.campaign_page.stale():
+            data["campaign"] = campaign_fields(w.campaign_page)
+        return data
+
     def save(self):
         self.timer.stop()
         w = self.w
         if not self.ready or self.loading or w.dirty or not w.queue.rowCount():
             return
         try:
-            data = templates.capture(w)
-            data["version"] = 1
-            if w.campaign_page.base and not w.campaign_page.stale():
-                data["campaign"] = campaign_fields(w.campaign_page)
+            data = self.capture()
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, allow_nan=False))
             if self.previous:
@@ -94,14 +102,25 @@ class Drafts:
         except (ValueError, TypeError, OSError) as exc:
             w.draft_info.setText("Draft not saved · " + str(exc))
 
-    def restore(self):
+    def restore(self, data=None):
         w = self.w
         try:
-            data = json.loads(self.path.read_text())
+            if data is None:
+                data = json.loads(self.path.read_text())
             if data["version"] != 1:
                 raise ValueError("Unsupported design format")
             self.loading = True
             templates.restore(w, data)
+            from ui.qt.projects import attach
+
+            attach(w, data.get("session", {}))
+            if not data.get("campaign"):
+                w.campaign_page.base = None
+                w.campaign_page.bounds.setRowCount(0)
+                w.campaign_page.setup_note.setText(
+                    "Load the setup before defining bounds."
+                )
+                w.campaign_page.update_actions()
             w.free_waste.setValue(0)
             if data.get("campaign"):
                 page = w.campaign_page
@@ -114,6 +133,7 @@ class Drafts:
             w.message.setText(
                 "Draft loaded. Recheck bottles, limits and waste before running."
             )
+            return True
         except (KeyError, ValueError, IndexError, TypeError, OSError) as exc:
             w.message.setText("Cannot restore draft · " + str(exc))
         finally:

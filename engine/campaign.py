@@ -2,7 +2,7 @@
 
 import json
 import math
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -295,6 +295,8 @@ def build(engine, spec, values, name):
     plan = engine.experiment.build_experiment_plan(
         variable_source_fractions=fractions, protocol=protocol, measurement_name=name
     )
+    if spec.get("session"):
+        plan = replace(plan, session=dict(spec["session"]))
     engine.validate_transfer_plan(plan)
     engine.check_recipe_allowances((plan,))
     total = sum(t.nominal_volume_ml for t in plan.mixture_transfers)

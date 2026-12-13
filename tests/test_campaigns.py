@@ -162,6 +162,7 @@ class CampaignEngineTests(unittest.TestCase):
 
     def test_campaign_reserves_space_before_motion(self):
         spec = campaign_spec()
+        spec["session"] = {"project": "Control", "session": "Day 1"}
         forecast = self.engine.estimate_campaign(spec=spec)
         self.assertGreater(forecast["waste"][0], 0)
         state = self.engine.invoke(
@@ -174,6 +175,12 @@ class CampaignEngineTests(unittest.TestCase):
             "engine", "run_campaign", kwargs=dict(resume=True, waste_space_ml=500)
         )
         self.assertEqual(state["status"], "completed")
+        runs = self.engine.experiment.list_saved_experiment_runs()
+        self.assertTrue(runs)
+        for run in runs:
+            self.assertEqual(
+                run.mixture_context["resolved_plan"]["session"], spec["session"]
+            )
         self.assertAlmostEqual(
             500 - state["waste_remaining_ml"],
             sum(r["estimated_waste_ml"] for r in state["records"]),
@@ -198,10 +205,31 @@ class CampaignEngineTests(unittest.TestCase):
             protocol=protocol,
         )
         self.assertEqual(plans[1].measurement_settings, second)
+        plans = tuple(
+            replace(p, session={"project": "Study", "session": "Batch A"})
+            for p in plans
+        )
         self.engine.run_queue(plans=plans)
         runs = self.engine.experiment.list_saved_experiment_runs()
         self.assertEqual(len(runs), 2)
         methods = {m.measurement_name: m.settings for r in runs for m in r.measurements}
+        from ui.qt.projects import matches
+
+        self.assertEqual(
+            sum(
+                matches(
+                    r,
+                    dict(
+                        project="study",
+                        session="Batch",
+                        variable="potential_v",
+                        valueHigh=".3",
+                    ),
+                )
+                for r in runs
+            ),
+            1,
+        )
         self.assertEqual(methods["A"]["potential_v"], 0.2)
         self.assertEqual(methods["B"]["conditioning_time_s"], 1)
 

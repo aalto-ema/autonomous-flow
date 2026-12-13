@@ -1,7 +1,8 @@
 """Guided desktop workspace. All instrument actions go through the engine."""
 
 from typing import Any, cast
-from ui.qt import workflow, monitor
+from dataclasses import replace
+from ui.qt import workflow, monitor, projects
 
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_qt import NavigationToolbar2QT
@@ -85,6 +86,8 @@ class MainWindow(QMainWindow):
     outcome: QLabel
     auto_view: QCheckBox
     overlay: QCheckBox
+    filters: dict[str, str]
+    filter_button: QPushButton
     lab_tabs: QTabWidget
     lab_view: ApparatusView
     calibration_page: CalibrationPage
@@ -565,6 +568,7 @@ class MainWindow(QMainWindow):
 
     def _overview(self):
         layout = self.layouts[0]
+        self.session: dict[str, str] = {}
         workspace = self.group("Workspace status", layout)
         self.next_step = QLabel("Checking instrument connections…")
         self.next_step.setWordWrap(True)
@@ -585,6 +589,10 @@ class MainWindow(QMainWindow):
             "Continue saved draft", lambda: self.drafts.restore()
         )
         workspace.addWidget(self.restore_button)
+        self.session_button = self.button(
+            "Projects and sessions…", lambda: projects.manage(self)
+        )
+        workspace.addWidget(self.session_button)
         self.draft_info = self.note(workspace, "")
         self.state_details = QLabel()
         self.state_details.setWordWrap(True)
@@ -1038,6 +1046,8 @@ class MainWindow(QMainWindow):
         new = self.button("New experiment", lambda: None, control=True)
         new.setMenu(menu)
         toolbar.addWidget(new)
+        self.project_button = self.button("Project…", lambda: projects.manage(self))
+        toolbar.addWidget(self.project_button)
         for label, action in (
             ("Single experiment", lambda: self.new_design(False)),
             ("Experimental series", lambda: self.new_design(True)),
@@ -1958,7 +1968,9 @@ class MainWindow(QMainWindow):
             {"resume": True}
             if resume
             else {
-                "plans": self.plans,
+                "plans": tuple(
+                    replace(p, session=dict(self.session) or None) for p in self.plans
+                ),
                 "waste_space_ml": self.free_waste.value() or None,
             }
         )
@@ -1979,6 +1991,7 @@ class MainWindow(QMainWindow):
                 self.outcome.setText("Queue finished · Cleanup complete")
                 self.complete_panel.show()
                 self.free_waste.setValue(0)
+                projects.clear_filters(self)
                 self.search.clear()
                 self.result_offset = 0
                 self.result_table.clearSelection()
@@ -2170,18 +2183,21 @@ class MainWindow(QMainWindow):
     def refresh_results(self):
         query = self.search.text().strip()
         offset = self.result_offset
+        filters = dict(self.filters)
 
         def ready(runs):
-            if query != self.search.text().strip() or offset != self.result_offset:
+            if (
+                query != self.search.text().strip()
+                or offset != self.result_offset
+                or filters != self.filters
+            ):
                 self.refresh_results()
                 return
             self.show_results(runs)
 
         self.run(
             "results",
-            lambda: self.client.experiment.list_saved_experiment_runs(
-                limit=51, offset=offset, include_protocol=True, search=query
-            ),
+            lambda: projects.page(self.client.experiment, query, offset, filters),
             ready,
         )
 
@@ -2323,6 +2339,7 @@ class MainWindow(QMainWindow):
                     self.load_result()
                 return
             self.show_comparison(values)
+            self.comparison_records = records
 
         self.run(
             "load-result",
@@ -2341,6 +2358,7 @@ class MainWindow(QMainWindow):
         self.show_comparison([measurement])
 
     def show_comparison(self, measurements):
+        self.comparison_records = []
         self.result_plot_mode.setCurrentIndex(0)
         self.mark_peaks.setEnabled(True)
         self._last_measurement = measurements[0]

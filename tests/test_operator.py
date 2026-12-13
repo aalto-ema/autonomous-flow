@@ -4,6 +4,52 @@ from ui.qt.workflow import status
 
 
 class Operator(unittest.TestCase):
+    def test_review(self):
+        from ui.qt.comparison import analyze, report
+        from matplotlib.figure import Figure
+        from pathlib import Path
+        import tempfile
+
+        curve = SimpleNamespace(x_values=[0, 1, 2], currents_ua=[1, 3, 5], label="A")
+        run = SimpleNamespace(
+            mixture_context={
+                "resolved_plan": {
+                    "measurement_settings": {"run_time_s": 2, "interval_time_s": 1}
+                }
+            }
+        )
+        records = [
+            (
+                run,
+                SimpleNamespace(
+                    measurement_id=i,
+                    measurement_type="chronoamperometry",
+                    sequence_number=1,
+                    status="completed",
+                ),
+            )
+            for i in range(3)
+        ]
+        data = [SimpleNamespace(series=[curve])] * 3
+        fig = Figure()
+        text = analyze(
+            fig.add_subplot(),
+            records,
+            data,
+            {"2": {"status": "Excluded", "reason": "bubble"}},
+            True,
+            (0, 2),
+            True,
+        )
+        self.assertIn("2 µA", text)
+        self.assertIn("Mean ± SD for #0, #1", text)
+        self.assertIn("bubble", text)
+        self.assertEqual(curve.currents_ua, [1, 3, 5])
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "report.html"
+            report(path, fig, text, [{"notes": "<script>"}], {})
+            self.assertIn("&lt;script&gt;", path.read_text())
+
     def test_batch(self):
         from ui.qt.matrix import expand, validate
 
@@ -44,14 +90,19 @@ class Operator(unittest.TestCase):
                 p.use_row.setChecked(True)
                 self.assertTrue(p.stale())
                 p.use_row.setChecked(False)
+                from ui.qt.projects import attach
+
+                attach(w, {"project": "A", "session": "1"})
                 p.total.setValue(15)
                 w.drafts.save()
+                attach(w, {})
                 w.method.inputs[0]["potential_v"].setValue(0.35)
                 self.assertFalse(p.actions_by_name["Start new campaign"].isEnabled())
                 p.total.setValue(8)
                 w.free_waste.setValue(250)
                 w.drafts.restore()
                 self.assertEqual(p.total.value(), 15, w.message.text())
+                self.assertEqual(w.session["project"], "A")
                 self.assertFalse(w.plans)
                 self.assertEqual(w.free_waste.value(), 0)
                 self.assertEqual(p.spec()["settings"]["potential_v"], 0.45)

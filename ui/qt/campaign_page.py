@@ -591,6 +591,8 @@ class CampaignPage(QWidget):
     def spec(self):
         self.check_inputs()
         spec = json.loads(json.dumps(self.base))
+        if self.w.session:
+            spec["session"] = dict(self.w.session)
         spec.update(
             initial_runs=self.initial.value(),
             replicates=self.replicates.value(),
