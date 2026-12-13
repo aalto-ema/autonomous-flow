@@ -26,25 +26,25 @@ Start in simulation. Follow the first 14 screens to configure a water blank, ver
 
 **Practical cases**
 
-[Add a stock and set its share](#case-a-add-a-stock-and-set-its-share) · [Repeat a result or save a template](#case-b-repeat-a-result-or-save-a-template) · [Compare three mixtures at two potentials](#case-c-compare-three-mixtures-at-two-potentials) · [Check a small dose at the vessel](#case-d-check-a-small-dose-at-the-vessel) · [Run an eight-experiment search](#case-e-run-an-eight-experiment-search) · [Read the search results](#case-f-read-the-search-results) · [Recover after stopping and wash lines](#case-g-recover-after-stopping-and-wash-lines)
+[Add a stock and set its share](#case-a-add-a-stock-and-set-its-share) · [Repeat a result or save a template](#case-b-repeat-a-result-or-save-a-template) · [Compare three mixtures at two potentials](#case-c-compare-three-mixtures-at-two-potentials) · [Check a small dose at the vessel](#case-d-check-a-small-dose-at-the-vessel) · [Run an eight-experiment search](#case-e-run-an-eight-experiment-search) · [Read the search results](#case-f-read-the-search-results) · [Recover after stopping and wash lines](#case-g-recover-after-stopping-and-wash-lines) · [Save a named session](#case-h-save-a-named-session) · [Insert a blank after every three samples](#case-i-insert-a-blank-after-every-three-samples) · [Compare traces and share the analysis](#case-j-compare-traces-and-share-the-analysis)
 
 ---
 
 ## 01. Open a practice workspace
 
-**Overview**
+**Home**
 
 Start with a fresh simulation. You will calibrate a virtual syringe, run one water blank and export its current trace. No instruments are needed.
 
-[![Overview before connecting. Look for SIMULATION beside the app name and Connect simulated instruments under Workspace status.](images/start.png)](images/start.png)
+[![Home before connecting. Look for SIMULATION beside the app name and Connect simulated instruments under Workspace status.](images/start.png)](images/start.png)
 
-*Overview before connecting. Look for SIMULATION beside the app name and Connect simulated instruments under Workspace status.*
+*Home before connecting. Look for SIMULATION beside the app name and Connect simulated instruments under Workspace status.*
 
 1. Open the project folder containing **app.py** in VS Code. Select a Python 3.12 or newer virtual environment with **Python: Select Interpreter** and open a new terminal. To create one first, run `python -m venv .venv` and select it.
 2. Install the app once with `python -m pip install -e .`
 3. Launch with `python app.py --simulate --data-dir ./simulation/tutorial`
 4. Use the same folder to return to your work or a new one for a fresh calibration. Check **SIMULATION** in the top bar. Click **Connect simulated instruments**. Wait until both Pump and Measurement show **connected**. Leave **Load simulation example** for the experiment step.
-5. Open **Setup → Simulation**. Select **Fast walkthrough** and click **Apply pacing** for calibration. You can slow it down again to watch the experiment.
+5. Open **Laboratory → Simulation**. Select **Fast walkthrough** and click **Apply pacing** for calibration. You can slow it down again to watch the experiment.
 
 > Already in the app? When idle, **Try simulation** opens its usual simulation workspace. Examples replace the current draft and simulated bottle assignments. Save work you want to keep first.
 
@@ -52,7 +52,7 @@ Start with a fresh simulation. You will calibrate a virtual syringe, run one wat
 
 ## 02. Trace the liquid path
 
-**Setup → Apparatus**
+**Laboratory → Apparatus**
 
 Find the selector, the syringe and the mixing vessel. The lines show possible connections. The selector opens one port at a time.
 
@@ -60,7 +60,7 @@ Find the selector, the syringe and the mixing vessel. The lines show possible co
 
 *The syringe valve connects to the selector by the common line. The dashed link to EmStat is electrical.*
 
-1. Open **Setup → Apparatus**. Follow Water to the SV07 selector. The syringe draws liquid through the shared line, then the selector switches to the mixing vessel for delivery.
+1. Open **Laboratory → Apparatus**. Click a component to open its settings. Follow Water to the SV07 selector. The syringe draws liquid through the shared line, then the selector switches to the mixing vessel for delivery.
 2. Follow the route back from the mixing vessel. The syringe draws the mixture, then delivers it through the selector to the flow cell. Locate cell effluent, selector waste and syringe outlet waste separately.
 3. Click **Edit apparatus / add source…** below the diagram to open **Connected ports**. Scroll down if the button is below the window.
 
@@ -70,7 +70,7 @@ Find the selector, the syringe and the mixing vessel. The lines show possible co
 
 ## 03. Match each selector port
 
-**Setup → Apparatus → Edit apparatus / add source…**
+**Laboratory → Apparatus → Edit apparatus / add source…**
 
 A port tells the app where a tube goes. The liquid inside a stock bottle is assigned separately.
 
@@ -81,7 +81,7 @@ A port tells the app where a tube goes. The liquid inside a stock bottle is assi
 1. For the tutorial, check the example rows. Port **7** supplies water and **8** supplies air. Port **5** goes to the vessel, **3** to the cell and **4** to waste. Ports **6** and **9** are available for stock bottles. Leave the defaults unchanged.
 2. For your apparatus, select the actual **Connection** on each numbered row. Give each bottle a distinct label. Set unconnected rows to **Unused**. To add a source, choose **Stock bottle** on its actual row.
 3. **Tube volume (mL)** is the liquid held along that route. Use measured values or document estimates. You can refine them in Calibration. Do not enter the bottle size here.
-4. Choose **Save draft…** to keep a copy. **Load draft…** restores it to the editor. Click **Apply ports** to commit edits when idle, or **Cancel** for this unchanged practice setup.
+4. Use **Save draft…** and **Load draft…** for edits in progress. Choose **Cancel** for the unchanged tutorial. For a real setup, choose **Apply ports** when idle. **Save plumbing profile…** saves the applied routes. **Load profile for review…** opens them for inspection.
 
 > Blocked while applying? Finish any prepared mixture, pending calibration purge, queue or recovery first. Idle instruments can stay connected. Recheck bottle assignments after applying.
 
@@ -89,7 +89,7 @@ A port tells the app where a tube goes. The liquid inside a stock bottle is assi
 
 ## 04. Set up a water blank
 
-**Setup → Bottles and stocks**
+**Laboratory → Bottles and stocks**
 
 For the first run, leave just the built-in water source enabled. A blank lets you learn the workflow without creating stocks.
 
@@ -100,7 +100,7 @@ For the first run, leave just the built-in water source enabled. A blank lets yo
 1. Find **Water (built in)**. Leave **Use** checked for water and unchecked for both test liquids. Open **Recipe defaults** on water and keep **Fill remaining mixture volume**.
 2. Click **Save assignments** if you changed a bottle. Check the saved count below the list. Water fills the entire mixture when there are zero enabled stocks.
 3. Find **inspect tube…** beside each bottle. The simulation starts with air in the tubes. On the bench, record **Air filled** or **Primed with its assigned stock** only after inspecting. If uncertain, choose **Unknown** and resolve it before use.
-4. Leave **Usable for recipes** at **Not tracked** for now. Later, enter the available mL after reserving liquid for priming, washing and manual work. Save assignments first, then edit the volume and press Tab.
+4. Leave **Recipe mL** at **Not tracked** for now. Later, enter the available mL after reserving liquid for priming, washing and manual work. Save assignments first, then edit the volume and press Tab.
 
 > Recording a line condition does not move liquid. Water left in a stock tube after calibration is not proof that the tube is primed with its assigned stock.
 
@@ -110,7 +110,7 @@ For the first run, leave just the built-in water source enabled. A blank lets yo
 
 ## 05. Choose a readable collection
 
-**Setup → Calibration → 1 · Prepare**
+**Laboratory → Calibration → 1 · Prepare**
 
 A syringe test asks how much water actually arrives when the app commands a known volume. First tell the app what your cylinder can resolve.
 
@@ -128,7 +128,7 @@ A syringe test asks how much water actually arrives when the app commands a know
 
 ## 06. Measure what each tube holds
 
-**Setup → Calibration → 2 · Tube volumes**
+**Laboratory → Calibration → 2 · Tube volumes**
 
 Tube capacity determines how much liquid fills a path. Measure it independently of the syringe being calibrated.
 
@@ -146,7 +146,7 @@ Tube capacity determines how much liquid fills a path. Measure it independently 
 
 ## 07. Collect three samples
 
-**Setup → Calibration → 3 · Collect water**
+**Laboratory → Calibration → 3 · Collect water**
 
 Start with direct syringe delivery. Preparation runs to waste. Only the subsequent collections belong in the measuring cylinder.
 
@@ -165,7 +165,7 @@ Start with direct syringe delivery. Preparation runs to waste. Only the subseque
 
 ## 08. Test a correction before using it
 
-**Setup → Calibration → 4 · Verify correction**
+**Laboratory → Calibration → 4 · Verify correction**
 
 In this example, 9.70 mL is 3% below 10.00 mL. It passes the practice limit. We will still rehearse the optional correction.
 
@@ -184,7 +184,7 @@ In this example, 9.70 mL is 3% below 10.00 mL. It passes the practice limit. We 
 
 ## 09. Finish calibration and save evidence
 
-**Setup → Calibration → 5 · Review**
+**Laboratory → Calibration → 5 · Review**
 
 The app keeps the calibration path active until you finish the purge. Do this even if you decide to keep the previous calibration.
 
@@ -195,7 +195,7 @@ The app keeps the calibration path active until you finish the purge. Do this ev
 1. Check the **Target mL**, **Measured mL**, error and outcome for each row. In this example the three baseline rows show **−3.00%** and the verification shows **0.00%**.
 2. Return **syringe OUT to waste**. Click **Finish: purge common and outlet lines to waste…** and confirm. Wait for completion and check that the water-path warning clears.
 3. Use **Export file…** to save the calibration report as JSON. Choose **Export measurements CSV…** for a spreadsheet. **Load file…** restores compatible records for review. It does not activate a historical correction.
-4. At the bench, restore bottles and inspect source tubes. The purge clears the common and outlet paths. Water may remain in individual lines. Restore the required line contents under your lab procedure before recording them in Setup.
+4. At the bench, restore bottles and inspect source tubes. The purge clears the common and outlet paths. Water may remain in individual lines. Restore the required line contents under your lab procedure before recording them in Laboratory.
 
 > For the tutorial, stay in **SIMULATION**. If the app still says the calibration water path is active, return here and resolve the outstanding step before loading the experiment.
 
@@ -205,7 +205,7 @@ The app keeps the calibration path active until you finish the purge. Do this ev
 
 ## 10. Load a five-second measurement
 
-**Overview → Load simulation example → Experiments**
+**Home → Load simulation example → Design**
 
 Chronoamperometry (CA) records current over time at a fixed potential. This exercise uses the simulated water blank.
 
@@ -213,8 +213,8 @@ Chronoamperometry (CA) records current over time at a fixed potential. This exer
 
 *The Measurement tab opens first. Applied potential, interval and duration are the three fields to check.*
 
-1. In **Setup → Simulation**, change to **100% speed · previous pacing** and click **Apply pacing** to follow the steps. Leave **Fast walkthrough** selected if you prefer a quick run.
-2. Return to **Overview** and click **Load simulation example**. This prepares the simulated connections, sets the virtual source lines to air filled, enables water and creates one mixture row.
+1. In **Laboratory → Simulation**, change to **100% speed · previous pacing** and click **Apply pacing** to follow the steps. Leave **Fast walkthrough** selected if you prefer a quick run.
+2. Return to **Home** and click **Load simulation example**. This prepares the simulated connections, sets the virtual source lines to air filled, enables water and creates one mixture row.
 3. On **2 Measurement**, confirm **Chronoamperometry**, **0.5000 V**, **0.1000 s** sample interval and **5.0000 s** duration. Keep equilibration and pulse duration at **0 s**.
 4. Choose **Stopped flow** and **1** measurement per mixture. Leave the other defaults unchanged. Stopped flow means liquid motion pauses for the reading. The pump still prepares, loads and cleans the cell.
 
@@ -224,7 +224,7 @@ Chronoamperometry (CA) records current over time at a fixed potential. This exer
 
 ## 11. Check the number of preparations
 
-**Experiments → 1 Recipe**
+**Design → 1 Recipe**
 
 A row makes a fresh mixture. Several measurements of one mixture and several freshly prepared mixtures answer different questions.
 
@@ -234,7 +234,7 @@ A row makes a fresh mixture. Several measurements of one mixture and several fre
 
 1. Click **1 Recipe**. Read the experiment name. It should include **CA 0.5 V**, **5 s**, **water only** and **Stopped flow**. Do not click **Add mixture** for this example.
 2. Read the percentages below the table. The first row should have **0% stocks** and **100% water**. If a stock column appears, check the enabled sources or reload the water-only example.
-3. Check the total below the buttons. **1 fresh preparation × 1 measurement** gives one saved measurement. To remove an accidental extra row, click its name and choose **Remove**.
+3. For a named record like the screenshots, complete Case H before reviewing. Check the total below the buttons. One fresh preparation and one reading give one measurement. To remove an accidental extra row, click its name and choose **Remove**.
 4. Click **Review delivery plan** and wait for **3 Review and run**. This step calculates the deliveries. The queue starts only after the next confirmation.
 
 > If you want three independent mixtures later, duplicate the row twice. To take three readings from a single preparation, keep one row and change **Measurements per mixture** instead.
@@ -243,7 +243,7 @@ A row makes a fresh mixture. Several measurements of one mixture and several fre
 
 ## 12. Read the plan and start the run
 
-**Experiments → 3 Review and run**
+**Design → 3 Review and run**
 
 Look at both the small recipe table and the larger liquid budget. They answer different questions.
 
@@ -254,7 +254,7 @@ Look at both the small recipe table and the larger liquid budget. They answer di
 1. Check **one experiment** with CA at 0.5 V for 5 s. Verify the only recipe source is water. **Recipe target** is the calculated share for that mixture. **Pump setting** rounds it to motor steps using the active calibration.
 2. Select **Show pump steps, strokes and rounding** for detail. Neither number is a cylinder reading. Look below for **Estimated draw including priming and rinses** and the waste estimate. Values depend on plumbing, calibration and line state.
 3. For this simulation, leave **Free waste space** at **Unchecked**. At the bench verify available liquid and waste space with a margin. Enter the remaining usable waste capacity in mL. Unchecked skips this comparison.
-4. Scroll through **Protocol overview**. If the route, count and estimates match, click **Start reviewed queue** once. The Run screen opens automatically.
+4. Scroll through **Protocol overview**. If the route, count and estimates match, click **Start reviewed queue** once. Monitor opens automatically.
 
 > If you edit a source, tube, method or calibration, build a fresh plan. The nominal time estimate excludes valve and communication delays. A five-second acquisition is only one part of the run.
 
@@ -262,20 +262,20 @@ Look at both the small recipe table and the larger liquid budget. They answer di
 
 ## 13. Follow the live experiment
 
-**Run → Live experiment**
+**Monitor → Live experiment**
 
 Watch the current stage and point count. A blank plot during liquid preparation is expected.
 
-[![The flow cell and EmStat are highlighted during acquisition. On a smaller display the curve can appear below the apparatus.](images/live.png)](images/live.png)
+[![The flow cell and EmStat are highlighted during acquisition. On laptops the display switches from the liquid path to the curve.](images/live.png)](images/live.png)
 
-*The flow cell and EmStat are highlighted during acquisition. On a smaller display the curve can appear below the apparatus.*
+*The flow cell and EmStat are highlighted during acquisition. On laptops the display switches from the liquid path to the curve.*
 
-1. Leave **Apparatus** and **Measurement curve** checked. Follow the highlighted route as the app primes the source, delivers water into the vessel and loads the cell. The arrows show the commanded direction.
-2. During **Measuring**, look for the rising point count and a current trace against time. If space is tight, choose **Hide sidebar**, scroll or uncheck **Apparatus** temporarily.
+1. Keep **Follow stage** on. Watch the route during priming, delivery and loading. Arrows indicate commanded direction. The last instrument report shows the most recently reported position. Neither measures delivered volume.
+2. During acquisition, check the increasing point count. Toggle **Apparatus** or **Measurement curve** to keep your preferred view. **Previous trace** overlays the preceding trace of the same technique. Recheck conditions before comparing.
 3. Open **Protocol history** to inspect a step that passed quickly. **Event log** records messages and can filter to **Failures and stops**. Return to **Live experiment** to see the plot.
-4. Wait through cleaning. The curve can be complete while the queue is still running. Wait until the queue finishes and **Overview** shows that the instruments are idle before changing the setup.
+4. Wait for cleaning and **Queue finished** before choosing **View results**. Nominal finish time excludes delays and simulation pacing. A finished curve alone does not mean cleanup has ended.
 
-> **Pause** requests a pause after the current stage. Continue from **Experiments → 3 Review and run → Resume paused queue**. **Stop instruments** requests an immediate abort and may require recovery. Closing the window is not a stop command.
+> **Pause** requests a pause after the current stage. Continue from **Design → 3 Review and run → Resume paused queue**. **Stop instruments** requests an immediate abort and may require recovery. Closing the window is not a stop command.
 
 ---
 
@@ -289,7 +289,7 @@ A completed row, a trace covering the requested interval and a readable file are
 
 *The selected water blank is marked completed. The simulated current falls towards zero and the time axis ends at 5 s.*
 
-1. Open **Results** and select the completed water-only row. If you cannot find it, clear the search box and click **Refresh**. Choose **Selected measurement curves** and click **Update plot** if needed.
+1. Open **Results** and select the completed water-only row. If you cannot find it, clear the search box and **Filters…**, then click **Refresh**. Choose **Selected measurement curves** and click **Update plot** if needed.
 2. Check **Time (s)** from 0 to 5 and **Current (µA)**. Turn on **Show selected conditions and calculated metrics** to compare the saved method with your plan.
 3. Choose **Actions… → Export loaded measurement curves (CSV)…**. Save as `water-blank.csv`. Open the file and check **x**, **current_uA** and **simulation**. This example spans 51 samples including both endpoints.
 4. For an archive, choose **Actions… → Export figure, data and metadata bundle…**. Save the ZIP alongside your calibration report. Keep simulated exports separate from bench records.
@@ -302,7 +302,7 @@ A completed row, a trace covering the requested interval and a readable file are
 
 ## Bench. Move to the instrument workspace
 
-**Setup → Instruments**
+**Laboratory → Instruments**
 
 Use this checklist for a supervised first run after the simulation. Have an approved bench method, measured tubing, clean calibration water, a suitable cylinder and waste capacity ready.
 
@@ -311,10 +311,10 @@ Use this checklist for a supervised first run after the simulation. Have an appr
 *The same connection controls in simulation. On hardware, choose the actual serial device instead of the simulated entry.*
 
 1. With the app idle, close the tutorial. From the project folder run `python app.py --hardware` for the default instrument workspace. If your lab has an existing workspace, use its usual **--data-dir** path. Check **INSTRUMENTS** in the top bar.
-2. Recheck **Setup → Apparatus** and apply your actual ports before motion. Under **Instruments** click **Find ports**, select the Runze serial port and click **Connect pump**. Click **Refresh instrument status**. If there is no reply, check the device, cable, port and competing serial apps before continuing.
-3. If initialization is required, follow the lab startup procedure. **Manual controls → Initialize syringe** and **Home selector** can move hardware. Resolve unknown status before any collection. Repeat the water calibration with actual readings and finish the purge.
-4. Restore and inspect sources. Save bottle assignments and confirm tube contents. Click **Connect EmStat** under **Instruments** and verify both connections on **Overview**. If the SDK fails, check the runtime setup in the project README.
-5. In **Experiments**, enter the approved method, select **1** measurement, verify **Show handling and cleaning settings**, and keep one recipe row. Use **Add mixture** if empty. Review stocks, routes, liquid demand and waste. Run under supervision and check Results.
+2. Recheck **Laboratory → Apparatus** and apply your actual ports before motion. Under **Instruments** click **Find ports**, select the Runze serial port and click **Connect pump**. Click **Refresh instrument status**. If there is no reply, check the device, cable, port and competing serial apps before continuing.
+3. If initialization is required, follow the lab startup procedure. **Maintenance → Manual controls → Initialize syringe** and **Home selector** can move hardware. Resolve unknown status before any collection. Repeat the water calibration with actual readings and finish the purge.
+4. Restore and inspect sources. Save bottle assignments and confirm tube contents. Click **Connect EmStat** under **Instruments** and verify both connections on **Home**. If the SDK fails, check the runtime setup in the project README.
+5. In **Design**, enter the approved method, select **1** measurement, verify **Show handling and cleaning settings**, and keep one recipe row. Use **Add mixture** if empty. Review stocks, routes, liquid demand and waste. Run under supervision and check Results.
 
 > Simulation records do not calibrate physical instruments. Validate delivery at the mixing-vessel inlet before relying on doses. Resolve any discrepancy in tubing or device state with the operator before running.
 
@@ -324,7 +324,7 @@ Use this checklist for a supervised first run after the simulation. Have an appr
 
 ## Case A. Add a stock and set its share
 
-**Setup → Bottles and stocks**
+**Laboratory → Bottles and stocks**
 
 Try this case in simulation. The goal is one variable stock plus water. You can use a ready-made stock or practice creating your own.
 
@@ -332,10 +332,10 @@ Try this case in simulation. The goal is one variable stock plus water. You can 
 
 *The synthetic example enables a 1 mM stock on one port. Water fills the remaining percentage.*
 
-1. For the shortcut, click **Overview → Try a synthetic BO campaign**. It loads a simulated stock and method. You do not have to start a campaign. Return to **Setup → Bottles and stocks** to inspect the assignment.
+1. For the shortcut, click **Home → Try a synthetic BO campaign**. It loads a simulated stock and method. You do not have to start a campaign. Return to **Laboratory → Bottles and stocks** to inspect the assignment.
 2. To create a separate practice stock, click **Create stock…**. Enter a batch label such as **Practice A**. Choose a substance or click **New substance…**, add its name and select it. Enter **0.001 mol/L** for a simulated 1 mM solution. Use **Add component** for another dissolved substance, then **Save**.
 3. On the correct bottle, choose the recorded stock, check **Use** and open **Recipe defaults**. Select **Choose separately for each mixture**. Keep water as the remainder and click **Save assignments**. Confirm the saved stock count.
-4. Go to **Experiments → 1 Recipe**. Check the stock name in the column header. Enter **60** in the percentage field for 60% stock. With no other stocks, the summary should show **40% water**.
+4. Go to **Design → 1 Recipe**. Check the stock name in the column header. Enter **60** in the percentage field for 60% stock. With no other stocks, the summary should show **40% water**.
 
 > **Keep constant across the batch** fixes that stock in every mixture. It will not have an editable percentage column. If a variable stock is missing, verify its port, assignment, Use checkbox and saved policy.
 
@@ -343,7 +343,7 @@ Try this case in simulation. The goal is one variable stock plus water. You can 
 
 ## Case B. Repeat a result or save a template
 
-**Results → Actions…  /  Experiments → Templates…**
+**Results → Repeat with edits…  /  Design → Templates…**
 
 Use a result to repeat a completed experiment. Save a template when you want to reuse an entire batch, including rows with different methods.
 
@@ -351,9 +351,9 @@ Use a result to repeat a completed experiment. Save a template when you want to 
 
 *The loaded draft has one fresh mixture with 60% control and 40% water. Check the stock identity and percentages before repeating.*
 
-1. To repeat a recipe, select one completed result and choose **Actions… → Repeat selected experiment…**. Confirm the draft and inspect the rebuilt plan. The saved source identities, ports and fixed shares must match.
-2. If you only need the method, choose **Use selected measurement settings in a new draft**. Enter the intended composition separately. Older records may support only this option.
-3. To save a batch, open **Experiments** with saved assignments and at least one mixture. Click **Save batch as template…**, enter a descriptive name such as **Control 60 percent CA** and confirm.
+1. To repeat a recipe, select one completed result and choose **Repeat with edits…**. Confirm the draft and inspect the rebuilt plan. The saved source identities, ports and fixed shares must match.
+2. If you only need the method, choose **Actions… → Use selected measurement settings in a new draft**. Enter the intended composition separately. Older records may support only this option.
+3. To reuse only acquisition settings, choose **2 Measurement → Save method…**. To save a batch, open **Design** with saved assignments and at least one mixture. Click **Save template…**, enter a descriptive name such as **Control 60 percent CA** and confirm.
 4. To load it, click **Templates…**, select your saved name, inspect the preview, click **Apply** and confirm replacing the draft. Check the row count, conditions and percentages before **Review delivery plan**.
 
 > A template does not store current bottle levels or physical readiness. If the stock IDs changed, check the new assignments and build a new recipe instead of assuming similar names mean the same bottle.
@@ -362,7 +362,7 @@ Use a result to repeat a completed experiment. Save a template when you want to 
 
 ## Case C. Compare three mixtures at two potentials
 
-**Experiments → 1 Recipe**
+**Design → 1 Recipe**
 
 Prepare six independent samples in simulation. Test 20%, 40% and 60% stock at 0.45 V, then repeat those mixtures at 0.35 V.
 
@@ -370,7 +370,7 @@ Prepare six independent samples in simulation. Test 20%, 40% and 60% stock at 0.
 
 *The second set of three rows is labelled new conditions. Scroll through the review table to see the actual potential for each row.*
 
-1. In **SIMULATION**, load **Overview → Try a synthetic BO campaign**. Open **Experiments → 2 Measurement** and verify CA at **0.45 V**, **5 s**, one measurement. Open **1 Recipe**, click the example row name and **Remove** it.
+1. In **SIMULATION**, load **Home → Try a synthetic BO campaign**. Open **Design → 2 Measurement** and verify CA at **0.45 V**, **5 s**, one measurement. Open **1 Recipe**, click the example row name and **Remove** it.
 2. Click **Series…**. Choose the synthetic stock. Enter **20%** for Start, **60%** for End and **3** for Number of fresh mixtures. Click **OK**. Check that the rows are 20%, 40% and 60%. Water fills the balance.
 3. Choose **Repeat all with new conditions…**. Set **Applied potential** to **0.35 V**, leave duration unchanged and click **Save**. Use **Conditions for selected…** instead if editing existing rows without adding any.
 4. Click **Review delivery plan**. Verify rows 1–3 at **0.45 V** and 4–6 at **0.35 V**. Start the reviewed queue if desired. In **Results**, Ctrl-click or Cmd-click two matching mixtures to compare the curves.
@@ -381,7 +381,7 @@ Prepare six independent samples in simulation. Test 20%, 40% and 60% stock at 0.
 
 ## Case D. Check a small dose at the vessel
 
-**Setup → Calibration → 3 · Collect water**
+**Laboratory → Calibration → 3 · Collect water**
 
 A direct syringe test can pass while a small addition through the selector still misses its target. Check the complete route with water.
 
@@ -400,7 +400,7 @@ A direct syringe test can pass while a small addition through the selector still
 
 ## Case E. Run an eight-experiment search
 
-**Overview → Try a synthetic BO campaign → Autonomous**
+**Home → Try a synthetic BO campaign → Autonomous**
 
 Bayesian optimization (BO) uses each new result to choose the next experiment. This example searches for high late current using two variables.
 
@@ -408,12 +408,12 @@ Bayesian optimization (BO) uses each new result to choose the next experiment. T
 
 *Three random conditions and eight total runs leave five model-selected runs. Only the stock share and potential vary.*
 
-1. In **SIMULATION**, select **Setup → Simulation → Fast walkthrough → Apply pacing**. Return to **Overview** and click **Try a synthetic BO campaign**. Open **Autonomous → Campaign setup**. If you edited the draft, click **Load current bottles and measurement settings** and recheck all limits.
+1. In **SIMULATION**, select **Laboratory → Simulation → Fast walkthrough → Apply pacing**. Return to **Home** and click **Try a synthetic BO campaign**. In **Design → Autonomous → Campaign setup**, keep **Recipe row 1** and **Use row method** off for the default method. After edits, click **Load current bottles and measurement settings** and recheck bounds.
 2. Tick **Vary** only for **Synthetic BO control 1 mM** from **0 to 100%** and **Applied potential** from **0.225 to 0.675 V**. Keep CA at **5 s**. These bounds are for the synthetic model only.
 3. Set **Random conditions 3**, **Total runs 8**, **Seed 0**, **Extra repeats 0** and **Final runs 0**. Set **Second objective** to **None**. Check that the budget shows eight runs.
-4. Choose **Balanced**, **Maximize value**, **Average over final N seconds** and **2 s** for the final duration. Click **Start new campaign** once and open **Live model and progress**.
+4. Choose **Balanced**, **Maximize value**, **Average over final N seconds** and **2 s** for the final duration. Click **Estimate consumption**. Check sampled totals. Click **Start new campaign** once and open **Live model and progress**.
 
-> A fresh campaign learns from its own runs. The first three are included in eight. In this example the target is average current from 3 to 5 s after acquisition begins.
+> The sampled range can be exceeded. **Usable waste space** is optional. When entered, each proposal reserves estimated waste before motion. If paused for space, check the container and click **Resume campaign** to enter a fresh usable amount.
 
 ---
 
@@ -442,9 +442,9 @@ Start with the measured outcomes, then compare them with the model. The latest c
 
 Use this case after an interruption. If you only need a break during a normal queue, use Pause. In a campaign, **Finish current and stop** lets the current experiment finish.
 
-[![Maintenance includes recovery and the two-stage wash. Reset stopped simulation appears only in simulation.](images/wash.png)](images/wash.png)
+[![After a simulated stop, After an interruption shows the last command and offers Reset stopped simulation.](images/wash.png)](images/wash.png)
 
-*Maintenance includes recovery and the two-stage wash. Reset stopped simulation appears only in simulation.*
+*After a simulated stop, After an interruption shows the last command and offers Reset stopped simulation.*
 
 1. **Stop instruments** requests an immediate abort. Verify the actual stop. For a stopped simulation, wait until idle and choose **Reset stopped simulation** to discard the unfinished virtual sample. You can then reload an example.
 2. On hardware, follow the lab recovery procedure. Check the syringe, routing, bottles, vessel, cell and measurement state. Only after recovery is complete, choose **Record completed recovery inspection…** if requested. Acknowledging does not empty anything.
@@ -452,6 +452,63 @@ Use this case after an interruption. If you only need a break during a normal qu
 4. Choose **Wash · water line primed** or **Prime water line and wash** according to inspection. When prompted, lift the water inlet and secure it with the stock ends above waste. Confirm the air purge or use **Continue with air purge…** later.
 
 > If any prompt does not match the setup, cancel. Inspect the result, restore bottles and recheck line states and allowances before priming. Air alone can leave residue. Follow the cleaning procedure approved for your liquids and cell.
+
+---
+
+## Case H. Save a named session
+
+**Design → Project…  /  Home → Projects and sessions…**
+
+Use a named snapshot when you need to find an experiment later or reuse a design without changing an earlier record.
+
+[![The project and session names will also appear in Results. The researcher and notes are optional.](images/project.png)](images/project.png)
+
+*The project and session names will also appear in Results. The researcher and notes are optional.*
+
+1. After preparing the blank in step 11, click **Project…**. Leave **Current design** selected. Enter **Practice** for Project and **Water blank** for Session. Add the operator name and a short note.
+2. Click **Save current as copy**. Check the project name in Design. Review and run the queue as usual. The names travel with the run. Editing the draft later leaves saved results unchanged.
+3. To reuse it, open **Home → Projects and sessions…**. Select the saved entry, change Session to **Day 2**, then choose **Open as copy**. Confirm replacement only if your current work is saved. Recheck the bottles, conditions and waste space.
+4. Use **Clear labels** before starting unrelated work. For a quick return after restarting, choose **Home → Continue saved draft** in the same workspace. Use **Navigate** for keyboard shortcuts.
+
+> The working draft saves after edits. A named copy preserves the design and any current campaign limits. Neither restores liquid levels, tube contents, a waste reading or a running campaign.
+
+---
+
+## Case I. Insert a blank after every three samples
+
+**Design → 1 Recipe → Batch matrix…**
+
+Start with the six fresh preparations from Case C. Add a water blank after each set of three and preview the order before replacing the draft.
+
+[![References at rows 4 and 8 use 100% water and the default method. The controls reset after building.](images/matrix.png)](images/matrix.png)
+
+*References at rows 4 and 8 use 100% water and the default method. The controls reset after building.*
+
+1. Open **Batch matrix…**. Verify the three percentages at each potential. Keep **Replicates** at **1**. Enter **3** in **Reference every N** and select **Water blank**. Click **Build repeats**.
+2. Check the two reference rows and the total of eight. Each blank uses the default acquisition method. To use a sample as a reference instead, start from the original rows, select that row and choose **Selected row**.
+3. Click **Apply matrix**. Check all eight methods under **Review delivery plan** and read the updated liquid budget. A fixed nonzero stock share prevents a water-only blank.
+4. For spreadsheet work, start with **Export CSV…** and leave headers and protocol cells intact. Edit IDs and percentages, then **Import CSV…**. Alternatively, paste IDs and stock percentages in the displayed order without headers. Those rows use the default method.
+
+> **Combinations…** generates every combination of comma-separated values. **Randomize + build** shuffles samples before inserting references. Both replace the preview. Save the original first and export the final order for your records.
+
+---
+
+## Case J. Compare traces and share the analysis
+
+**Results → Compare and report…**
+
+Reproduce the average current used by the example campaign. Start with the five-second blank from step 14, then try independent repeats.
+
+[![The shaded interval runs from 3 to 5 seconds. The figure and CSV identify simulated data. The mean is below the plot.](images/comparison.png)](images/comparison.png)
+
+*The shaded interval runs from 3 to 5 seconds. The figure and CSV identify simulated data. The mean is below the plot.*
+
+1. In **Results**, open **Filters…**. If you used Case H, enter **Practice** for Project. Choose **chronoamperometry** and click **Apply**. Select the blank and wait for its curve. Open **Compare and report…**.
+2. Check **CA window** and enter **3** and **5** seconds. Read the mean below the trace. Leave **Subtract first current** off to match the original signal. For CV, check the marked peak positions and separation against the raw scan.
+3. For repeats, click **Done**, Ctrl-click or Cmd-click the additional rows, then reopen the comparison. Turn on **Mean ± SD**. Bands require matching conditions, measurement positions and sample grids.
+4. Choose the measurement ID before flagging or excluding a trace. Enter a reason and click **Save review**. Read the updated summary. **Excluded** removes it from the comparison. **Flagged** keeps it visible.
+
+> **HTML report…** includes the plot, conditions, notes and analysis. **SVG…** and **PDF…** save the figure. **All selected data…** includes excluded traces and raw values. Reviews never rewrite the raw data or original campaign decisions.
 
 [Back to the guide index](#find-a-step)
 

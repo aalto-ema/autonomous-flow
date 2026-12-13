@@ -1,12 +1,14 @@
 # Guided water calibration
 
-Open **Setup → Calibration**. The guide stores readings in the active workspace, commands water preparation and collection, and can correct the volume-to-step conversion after a measured verification. Use **Try simulation** to rehearse with virtual cylinder readings; simulation and instrument workspaces remain separate.
+Open **Laboratory → Calibration**. The guide stores readings in the active workspace, commands water preparation and collection, and can correct the volume-to-step conversion after a measured verification. Use **Try simulation** to rehearse with virtual cylinder readings; simulation and instrument workspaces remain separate.
 
 The initial acceptance limit is **±5%**: a 10 mL test passes between 9.5 and 10.5 mL. Change the limit to suit the experiment. A passing result describes the tested volume, speeds, liquid and path; it does not establish accuracy for every small component addition.
 
+For screenshots, follow [the cylinder and water-test tutorial](getting-started/README.md#05-choose-a-readable-collection). Check the active syringe conversion on **Home**. In **Laboratory → Apparatus**, select the syringe or a tube destination to reach its settings. The plumbing profile saves route volumes separately from calibration evidence, stock assignments and line states.
+
 ## 1. Prepare
 
-1. Finish any experiment or recovery. Connect and initialize the pump in **Setup → Instruments**. The electrochemical instrument is not needed.
+1. Finish any experiment or recovery. Connect and initialize the pump in **Laboratory → Instruments**. The electrochemical instrument is not needed.
 2. Enter the cylinder's **capacity**, **smallest marked division** and acceptable delivery error. Optionally enter its identification and notes. Click **Save checked cylinder details**.
 3. Have sufficient clean water and waste capacity available. Preparation consumes water in addition to the measured collections. Keep source and discharge heights representative of actual use.
 

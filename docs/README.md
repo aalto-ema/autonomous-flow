@@ -4,13 +4,13 @@
 
 - [From setup to first result · illustrated desktop tutorial and practical cases](getting-started/README.md)
 - [Printable A4 guide](getting-started/first-experiment.pdf)
+- [Batch matrix and periodic references](getting-started/README.md#case-i-insert-a-blank-after-every-three-samples)
+- [Project snapshots](getting-started/README.md#case-h-save-a-named-session) and [comparing measurements](getting-started/README.md#case-j-compare-traces-and-share-the-analysis)
+- [Autonomous campaign walkthrough and maps](autonomous-campaigns/index.html)
 
 ## Vendor documentation
 
-Reference copies of vendor documentation used by this project:
-
-- [Runze Smart SY-01B Syringe Pump (HEX) V1.9](vendor/runze_sy01b_manual.pdf)
-- [Runze SV07M Selector Valve V1.3](vendor/runze_sv07m_manual.pdf)
+The project references the Runze Smart SY-01B Syringe Pump (HEX) V1.9 and SV07M Selector Valve V1.3 manuals. Obtain the matching editions for your instruments from the supplier. The repository excludes these PDFs.
 
 ## Architecture
 

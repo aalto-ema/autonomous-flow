@@ -15,13 +15,19 @@ This targeted review, prepared 3 December 2026, covers six primary studies selec
 | **BRINE**, 2026 journal issue | The robot prepared solutions in wells and measured conductivity by impedance. For one selected composition, 15 triplicate sets gave a pooled within-experiment SD of 0.05 S/m and a total SD of 0.17 S/m. Disposable tips and a washed probe give it a different carryover path from a shared syringe and flow cell. | Keep scan, repeated measurement and fresh preparation as distinct levels of replication. Measure carryover on the actual source-to-cell route before borrowing a cleaning rule or a precision target. [Primary paper](https://doi.org/10.1039/D5DD00353A) |
 | **MAP-E**, Persaud et al., 2026 | An eight-cell platform used Gaussian-process uncertainty to map the effect of pH and chloride on stainless-steel pitting. Across 32 benchmark measurements, pitting potential had a 75 mV SD. The repeatability result and the coverage of the map answer different questions. | Offer a choice between finding a high response and covering an under-sampled composition range. This acquisition choice transfers to a single cell. The eight-cell throughput and reported precision are specific to MAP-E. [Primary paper](https://doi.org/10.1038/s41529-026-00822-8) |
 
-## Feature revision available now
+## Current desktop workflows
 
-In the desktop **Experiments** page, open **Suggest next mixture…** after reviewing a plan with variable stocks. A scientist seeking a strong signal can retain **Find higher mean scan maximum current**. Someone characterizing an unfamiliar mixture can choose **Explore poorly sampled compositions**. This mode chooses the candidate with the greatest posterior standard deviation under the existing fixed-kernel Gaussian process. For example, when measurements cluster at low stock fractions, it can select the high-fraction end even when the strongest observed current occurred at a low fraction.
+For a fresh, closed-loop experiment use **Design → Autonomous**. Select the starting recipe, method and bounds, estimate consumption and review the total run budget. See [the eight-run simulation](getting-started/README.md#case-e-run-an-eight-experiment-search) and [campaign controls and maps](autonomous-campaigns/index.html). Each campaign learns from its own results.
+
+For an ordered or randomized study with reference samples, use **Design → Recipe → Batch matrix…**. [The worked example](getting-started/README.md#case-i-insert-a-blank-after-every-three-samples) inserts two water blanks.
+
+## Manual suggestion from saved results
+
+In the desktop **Design** page, open **Suggest from past results (manual)…** after reviewing a plan with variable stocks. A scientist seeking a strong signal can retain **Find higher mean scan maximum current**. Someone characterizing an unfamiliar mixture can choose **Explore poorly sampled compositions**. This mode chooses the candidate with the greatest posterior standard deviation under the existing fixed-kernel Gaussian process. For example, when measurements cluster at low stock fractions, it can select the high-fraction end even when the strongest observed current occurred at a low fraction.
 
 The review shows the goal, the proposed fractions and the number of completed mixtures used. With no compatible data, it identifies the starting recipe explicitly. Both goals use bounded candidates and the existing delivery review. Exploration ranks spatial coverage conditional on the kernel and the most recent 250 compatible mixture summaries. Its score has no interpretation as an experimental error bar. Draft rows supply no evidence until acquired. [Proposal calculation](../analysis/proposals.py) · [Desktop workflow](../ui/qt/window.py)
 
-## Recommended development order
+## Original research recommendations (December 2026)
 
 | Priority | Feature and change to the workflow | First acceptance test |
 |---|---|---|
