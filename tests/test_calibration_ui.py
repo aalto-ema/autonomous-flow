@@ -62,7 +62,7 @@ class CalibrationDesktopTests(unittest.TestCase):
                     self.assertEqual(page.baseline_readings[1].value(), 0)
                     page.virtual_reading("baseline")
                     self.wait(
-                        lambda: (
+                        lambda count=count: (
                             len(
                                 [
                                     r

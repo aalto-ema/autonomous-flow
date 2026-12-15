@@ -207,12 +207,12 @@ class EmStatSessionRepository:
 
             try:
                 session_file.touch(exist_ok=False)
-            except FileExistsError:
+            except FileExistsError as exc:
                 if sequence_number is not None:
                     raise FileExistsError(
                         f"Session sequence {sequence_number} already exists in "
                         f"{target_directory}"
-                    )
+                    ) from exc
                 next_number += 1
                 continue
 

@@ -893,7 +893,7 @@ class ExperimentEngine:
             raise RuntimeError("Wait for fluidics and workflow operations to stop")
         if not hasattr(self.instrument, "recover"):
             return False
-        getattr(self.instrument, "recover")()
+        self.instrument.recover()
         return True
 
     def close(self):
@@ -905,8 +905,9 @@ class ExperimentEngine:
             self.emstat.disconnect()
         if self.runze.connected:
             self.runze.disconnect()
-        if hasattr(self.instrument, "close"):
-            getattr(self.instrument, "close")()
+        close = getattr(self.instrument, "close", None)
+        if close is not None:
+            close()
         for lease in self._device_leases.values():
             lease.close()
         self._device_leases.clear()

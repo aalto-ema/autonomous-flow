@@ -42,9 +42,9 @@ class OwnerLock:
                 import fcntl
 
                 fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except (OSError, BlockingIOError):
+        except OSError as exc:
             self.file.close()
-            raise RuntimeError("An engine already owns this workspace")
+            raise RuntimeError("An engine already owns this workspace") from exc
 
     def close(self):
         self.file.close()
@@ -361,6 +361,12 @@ class EngineProcess:
 
 
 class EngineClient:
+    engine: RemoteController
+    experiment: RemoteController
+    emstat: RemoteController
+    runze: RemoteController
+    repository: RemoteController
+
     def __init__(self, root, *, simulate=False, start=True):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)

@@ -112,7 +112,7 @@ class CampaignControlTests(unittest.TestCase):
         with patch.object(
             self.engine.instrument, "measure_chronoamperometry", side_effect=measure
         ):
-            with self.assertRaises(Exception):
+            with self.assertRaises(RuntimeError):
                 self.engine.invoke(
                     "engine", "run_campaign", kwargs={"spec": campaign_spec()}
                 )

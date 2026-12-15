@@ -133,7 +133,7 @@ def _assert_callback_matches(
     )
 
     for index, (callback_value, curve_value) in enumerate(
-        zip(callback_times_s, curve_times_s)
+        zip(callback_times_s, curve_times_s, strict=True)
     ):
         _require(
             math.isclose(callback_value, curve_value, rel_tol=1e-12, abs_tol=1e-12),
@@ -142,7 +142,7 @@ def _assert_callback_matches(
         )
 
     for index, (callback_value, curve_value) in enumerate(
-        zip(callback_currents_ua, curve_currents_ua)
+        zip(callback_currents_ua, curve_currents_ua, strict=True)
     ):
         _require(
             math.isclose(callback_value, curve_value, rel_tol=1e-12, abs_tol=1e-12),

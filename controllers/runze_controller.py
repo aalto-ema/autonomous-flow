@@ -1024,7 +1024,7 @@ class RunzeController:
                     if purge
                     else "Calibration: aspirate water",
                     target="sy01b",
-                    action=lambda: syringe.aspirate_ml(
+                    action=lambda volume=volume: syringe.aspirate_ml(
                         volume, rpm=aspiration_rpm, source="inlet"
                     ),
                 )

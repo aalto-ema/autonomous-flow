@@ -242,7 +242,7 @@ class MethodEditor(QWidget):
         )
         self.inputs = []
         layout.addWidget(self.pages)
-        for label, cls, fields in self.definitions:
+        for _label, _cls, fields in self.definitions:
             page = QWidget()
             form = QFormLayout(page)
             form.setVerticalSpacing(10)

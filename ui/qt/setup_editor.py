@@ -58,7 +58,7 @@ class SetupEditor(QDialog):
         add = QPushButton("Add source on next free port")
 
         def add_source():
-            for row, (role, label, volume, _) in enumerate(self.rows):
+            for row, (role, label, _volume, _) in enumerate(self.rows):
                 if role.currentText() == "Unused":
                     role.setCurrentText("Stock bottle")
                     label.setText(f"Stock bottle {row + 1}")
@@ -184,7 +184,7 @@ class SetupEditor(QDialog):
                         raise ValueError("Invalid connected ports draft rows.")
                 self._populate(profile)
                 for (role, label, volume, _), (kind, name, amount) in zip(
-                    self.rows, rows or []
+                    self.rows, rows or [], strict=False
                 ):
                     role.setCurrentText(kind)
                     label.setText(name)

@@ -718,7 +718,7 @@ class MainWindow(QMainWindow):
             client.close()
             new_client = EngineClient(root, simulate=simulate)
             if simulate:
-                getattr(new_client, "engine").configure_simulation(speed="slow")
+                new_client.engine.configure_simulation(speed="slow")
             return new_client
 
         def ready(new_client):
@@ -1848,7 +1848,7 @@ class MainWindow(QMainWindow):
                 return
             fractions = ", ".join(
                 f"{e.source_config_key} {v:.4%}"
-                for e, v in zip(self.variable_stocks, values)
+                for e, v in zip(self.variable_stocks, values, strict=True)
             )
             evidence = (
                 f"Model used {count} compatible completed mixture(s)."
@@ -2567,7 +2567,7 @@ class MainWindow(QMainWindow):
         self.saved_axes.set_axis_on()
         self.metric_rows = groups[key]
         self.metric_label = key
-        x, y, _ = zip(*self.metric_rows)
+        x, y, _ = zip(*self.metric_rows, strict=True)
         self.saved_axes.scatter(x, y)
         self.saved_axes.set_xlabel("Concentration (mol/L)")
         self.saved_axes.set_ylabel(key.split(" vs ")[0])
@@ -2628,7 +2628,9 @@ class MainWindow(QMainWindow):
                             for series in m.series:
                                 writer.writerows(
                                     (m.file_name, series.label, x, y)
-                                    for x, y in zip(series.x_values, series.currents_ua)
+                                    for x, y in zip(
+                                        series.x_values, series.currents_ua, strict=True
+                                    )
                                 )
                     out.writestr("data.csv", stream.getvalue())
                     from ui.qt.history import provenance
@@ -2785,7 +2787,9 @@ class MainWindow(QMainWindow):
                 writer = csv.writer(stream)
                 writer.writerow(["series", "x", "current_uA", "simulation"])
                 for label, x, y in series:
-                    writer.writerows((label, a, b, simulation) for a, b in zip(x, y))
+                    writer.writerows(
+                        (label, a, b, simulation) for a, b in zip(x, y, strict=True)
+                    )
 
         self.run(
             "export-csv",

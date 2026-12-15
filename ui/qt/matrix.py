@@ -341,7 +341,9 @@ def matrix(w):
             validate(vs, fixed, water)
             m = payload(w.method.settings())
             m["settings"].update(
-                dict(zip(list(fields)[len(stocks) :], values[len(stocks) :]))
+                dict(
+                    zip(list(fields)[len(stocks) :], values[len(stocks) :], strict=True)
+                )
             )
             rows.append((f"S{i:03}", [v / 100 for v in vs], m))
         display(rows)

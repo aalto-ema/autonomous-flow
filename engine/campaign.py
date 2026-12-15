@@ -244,7 +244,7 @@ def validate(engine, spec):
 
 def settings_for(spec, values):
     settings, fractions = dict(spec["settings"]), dict(spec["fractions"])
-    for var, value in zip(spec["variables"], values):
+    for var, value in zip(spec["variables"], values, strict=True):
         if not var["low"] <= value <= var["high"]:
             raise ValueError("Candidate exceeds an approved bound.")
         if var["key"].startswith("fraction:"):
@@ -411,7 +411,7 @@ def commanded_values(spec, plan, requested):
         fractions[var["key"].split(":")[1]]
         if var["key"].startswith("fraction:")
         else value
-        for var, value in zip(spec["variables"], requested)
+        for var, value in zip(spec["variables"], requested, strict=True)
     ]
 
 
@@ -489,7 +489,9 @@ def record(engine, state):
         dict(active)
         | {
             "target": mean,
-            "objectives": [statistics.mean(column) for column in zip(*components)],
+            "objectives": [
+                statistics.mean(column) for column in zip(*components, strict=True)
+            ],
             "measurement_scores": values,
             "replicate_sd": statistics.stdev(previous + [mean]) if previous else None,
             "qc": "complete finite target",

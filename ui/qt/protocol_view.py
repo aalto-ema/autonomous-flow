@@ -92,7 +92,7 @@ class ProtocolView(QWidget):
         keep = 0
         if self.live:
             # Completed rows normally stay identical as new actions arrive.
-            for old, new in zip(previous, steps):
+            for old, new in zip(previous, steps, strict=False):
                 if old != new:
                     break
                 keep += 1

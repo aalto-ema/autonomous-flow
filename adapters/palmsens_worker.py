@@ -162,9 +162,9 @@ class PalmSensWorker:
             raise TimeoutError(
                 "PalmSens SDK timed out. Hardware state is unknown; recovery is required."
             )
-        except (EOFError, OSError):
+        except (EOFError, OSError) as exc:
             self.faulted = True
-            raise RuntimeError("PalmSens worker connection was lost")
+            raise RuntimeError("PalmSens worker connection was lost") from exc
         finally:
             self._lock.release()
 

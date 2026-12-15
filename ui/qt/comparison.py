@@ -215,7 +215,7 @@ def open_review(w):
     row = QHBoxLayout()
     layout.addLayout(row)
     picker = ChoiceBox()
-    for r, m in records:
+    for _r, m in records:
         picker.addItem(f"#{m.measurement_id}", str(m.measurement_id))
     row.addWidget(picker)
     status = ChoiceBox()

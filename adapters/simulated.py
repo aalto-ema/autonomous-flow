@@ -44,7 +44,7 @@ def simulation_axis(settings):
         else (settings.begin_potential_v, settings.end_potential_v)
     )
     points = []
-    for a, b in zip(vertices, vertices[1:]):
+    for a, b in zip(vertices, vertices[1:], strict=False):
         count = min(1600, max(1, math.ceil(abs(b - a) / settings.step_potential_v)))
         direction = 1 if b >= a else -1
         if not points:

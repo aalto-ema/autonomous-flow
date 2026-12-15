@@ -4,7 +4,9 @@ DEFAULT_CLEARANCE_MARGIN = 0.2
 COMMON_LINE_STROKE_CLEARANCE_MARGIN = 0.1
 COMMON_DEAD_VOLUME = 2.0 / 3  # all tubes were initially cut to be the same length
 SELECTOR_TO_FLOW_CELL_DEAD_VOLUME = 0.650 / 2  # approximate value
-FLOW_CELL_FULL_ROUTE_DEAD_VOLUME = COMMON_DEAD_VOLUME + 0.650  # estimate including effluent
+FLOW_CELL_FULL_ROUTE_DEAD_VOLUME = (
+    COMMON_DEAD_VOLUME + 0.650
+)  # estimate including effluent
 SELECTOR_WASTE_RINSE_THROUGH_VOLUME = DEFAULT_CLEARANCE_MARGIN
 FLOW_CELL_OVERTRAVEL_VOLUME = 0.05  # empirical volume beyond the route boundary
 FLOW_CELL_CLEARANCE_MARGIN = 0.05  # physical allowance for full-route clearing

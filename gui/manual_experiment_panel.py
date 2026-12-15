@@ -15,7 +15,6 @@ from controllers.experiment_controller import (
     ExperimentPlan,
     ExperimentProtocolEstimate,
     ManualExperimentPlanRequest,
-    ManualPlayStage,
 )
 from gui.runze_input_validation import read_non_negative_number
 from storage.experiment_repository import (

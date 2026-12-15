@@ -872,7 +872,9 @@ class CampaignPage(QWidget):
                 + ": "
                 + ", ".join(
                     f"{v['label']}={value * v.get('display_scale', 1):.4g}"
-                    for v, value in zip(state["spec"]["variables"], current["values"])
+                    for v, value in zip(
+                        state["spec"]["variables"], current["values"], strict=True
+                    )
                 )
             )
         elif state["records"]:
@@ -882,7 +884,9 @@ class CampaignPage(QWidget):
             unit = state["spec"]["target"].get("unit", "µA")
             conditions = ", ".join(
                 f"{v['label']} {x * v.get('display_scale', 1):.4g}"
-                for v, x in zip(state["spec"]["variables"], group[0]["values"])
+                for v, x in zip(
+                    state["spec"]["variables"], group[0]["values"], strict=True
+                )
             )
             detail = f"\nBest mean {sum(r['target'] for r in group) / len(group):.5g} {unit} · {conditions}"
             if group[-1].get("replicate_sd") is not None:

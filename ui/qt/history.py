@@ -231,7 +231,7 @@ def browse(w):
                     )
                     + [
                         x * v.get("display_scale", 1)
-                        for x, v in zip(record["values"], variables)
+                        for x, v in zip(record["values"], variables, strict=True)
                     ]
                 )
                 for col, value in enumerate(values):

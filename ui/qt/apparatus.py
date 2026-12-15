@@ -204,7 +204,7 @@ class PlumbingDrawing(QWidget):
                 pen = p.pen()
                 pen.setStyle(Qt.PenStyle.DashLine)
                 p.setPen(pen)
-            for a, b in zip(points, points[1:]):
+            for a, b in zip(points, points[1:], strict=False):
                 p.drawLine(QPointF(*a), QPointF(*b))
             edge = self.connections[int(key)]
             if {edge["source"], edge["target"]} == {"selector", "pump_valve"}:
