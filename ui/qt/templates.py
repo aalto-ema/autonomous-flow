@@ -1,5 +1,6 @@
 """Versioned complete-batch templates and explicit series creation."""
 
+from common.atomic_write import write_json
 import json
 from dataclasses import asdict
 from typing import Any
@@ -54,9 +55,7 @@ def read_templates(w) -> dict[str, dict[str, Any]]:
 
 def write_templates(w, templates):
     path = w.client.root / "experiment-templates.json"
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps({"version": 1, "templates": templates}, indent=2))
-    temp.replace(path)
+    write_json(path, {"version": 1, "templates": templates})
 
 
 def save_template(w):

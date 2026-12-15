@@ -1,5 +1,6 @@
 """A compact water-calibration guide; every device action belongs to the engine."""
 
+from common.atomic_write import atomic_open, write_json
 import copy
 import csv
 import json
@@ -434,6 +435,73 @@ class CalibrationPage(QWidget):
             "Files include cylinder details, route measurements, test commands, raw readings, and correction evidence. Loading a file does not run the pump or activate an imported correction; use fresh tests before changing dosing on this apparatus.",
         )
 
+        self.note(
+            box,
+            "For an independent check, import a balance CSV. Group repeats by source, workflow, RPM and volumes. The report stays in this workspace and cannot activate a correction.",
+        )
+        box.addWidget(
+            self.button("Check delivery from balance CSV…", self.check_balance)
+        )
+
+    def check_balance(self):
+        from analysis.delivery import FIELDS, save_report
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Independent delivery check")
+        layout = QVBoxLayout(dialog)
+        self.note(
+            layout,
+            "1. Use one row per delivery. Record the before and after masses of the same receiving vessel in grams and the liquid density in g/mL. Use the reviewed recipe target and rounded pump setting in mL.",
+        )
+        self.note(
+            layout,
+            "2. Copy these headers into a comma-separated UTF-8 file. Repeat readings with matching conditions are grouped.",
+        )
+        self.note(layout, FIELDS)
+        self.note(
+            layout,
+            "3. Select the CSV to save the readings and summary in delivery-validation. The current calibration is recorded as context at import time.",
+        )
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Open
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if not dialog.exec():
+            return
+        file, _ = QFileDialog.getOpenFileName(
+            self, "Balance measurements", "", "CSV (*.csv)"
+        )
+        if not file:
+            return
+        root = self.w.client.root
+        simulation = self.w.client.info["simulation"]
+        data = dict(self.data)
+
+        def ready(result):
+            path, groups = result
+            box = QMessageBox(self)
+            box.setWindowTitle("Delivery check")
+            box.setText(
+                f"{len(groups)} groups saved to {path}. Open details for the mean and signed bias. No dosing settings changed."
+            )
+            box.setDetailedText(
+                "\n".join(
+                    f"{r['source']} · {r['workflow']} · {r['rpm']} RPM · n={r['n']} · mean {r['mean_delivered_ml']:.5g} mL · vs requested {r['requested_ml']:g} mL {r['bias_vs_requested_percent']:+.2f}% · vs pump {r['commanded_ml']:g} mL {r['bias_vs_commanded_percent']:+.2f}%"
+                    for r in groups
+                )
+            )
+            box.exec()
+
+        self.w.run(
+            "balance-report",
+            lambda: save_report(root, file, simulation=simulation, calibration=data),
+            ready,
+        )
+
     def table(self, layout, columns):
         table = QTableWidget(0, len(columns))
         table.setHorizontalHeaderLabels(columns)
@@ -842,9 +910,7 @@ class CalibrationPage(QWidget):
             data = copy.deepcopy(self.data)
             for key in ("targets", "prepared", "current_hash"):
                 data.pop(key, None)
-            temporary = Path(name).with_name(Path(name).name + ".tmp")
-            temporary.write_text(json.dumps(data, indent=2, allow_nan=False))
-            temporary.replace(name)
+            write_json(name, data)
             self.status.setText("Calibration file exported: " + name)
 
     def import_file(self):
@@ -896,7 +962,7 @@ class CalibrationPage(QWidget):
                 "status",
                 "simulation",
             ]
-            with Path(name).open("w", newline="") as handle:
+            with atomic_open(name) as handle:
                 writer = csv.DictWriter(
                     handle, fieldnames=fields, extrasaction="ignore"
                 )

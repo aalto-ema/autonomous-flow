@@ -1,5 +1,6 @@
 """Persistent, explicitly reviewed water calibration and verification workflow."""
 
+from common.atomic_write import write_json
 import copy
 import json
 import math
@@ -54,9 +55,7 @@ class CalibrationService:
         data = copy.deepcopy(data)
         data["revision"] += 1
         data["updated_at"] = now()
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(data, indent=2, allow_nan=False))
-        temporary.replace(self.path)
+        write_json(self.path, data)
         return data
 
     def profile(self) -> dict[str, Any]:
@@ -566,7 +565,7 @@ class CalibrationService:
         if self.path.exists():
             folder = self.engine.root / "calibration-history"
             folder.mkdir(exist_ok=True)
-            (folder / f"{uuid4().hex}.json").write_bytes(self.path.read_bytes())
+            write_json(folder / f"{uuid4().hex}.json", self._load())
 
     def reset(self):
         self._idle()

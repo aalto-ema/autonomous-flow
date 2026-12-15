@@ -1,5 +1,6 @@
 """Conservative planning limits; physical characterization is still required."""
 
+from common.atomic_write import write_json
 import json
 import math
 from pathlib import Path
@@ -48,6 +49,4 @@ def save_syringe_capacity(root: Path, value: float, evidence: dict) -> None:
     path = Path(root) / "instrument-profile.json"
     data = json.loads(path.read_text()) if path.exists() else {}
     data.update(syringe_capacity_ml=value, syringe_calibration=evidence)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(data, indent=2, allow_nan=False))
-    temporary.replace(path)
+    write_json(path, data)

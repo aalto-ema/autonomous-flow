@@ -1,5 +1,6 @@
 """Stage bulk changes off the live draft until every row validates."""
 
+from common.atomic_write import write_text
 import csv
 import io
 import itertools
@@ -257,7 +258,7 @@ def matrix(w):
                 d, "Export batch", "batch.csv", "CSV (*.csv)"
             )[0]
             if path:
-                Path(path).write_text(buf.getvalue(), encoding="utf-8-sig")
+                write_text(path, buf.getvalue(), encoding="utf-8-sig")
         else:
             QApplication.clipboard().setText(buf.getvalue())
 

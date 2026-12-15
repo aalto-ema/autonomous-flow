@@ -1,5 +1,6 @@
 """Editable designs contain no readiness flags or motion commands."""
 
+from common.atomic_write import write_text
 import json
 from PySide6.QtCore import QTimer
 from ui.qt import templates
@@ -89,12 +90,11 @@ class Drafts:
             return
         try:
             data = self.capture()
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, allow_nan=False))
+            encoded = json.dumps(data, allow_nan=False)
             if self.previous:
-                self.path.with_suffix(".previous").write_bytes(self.path.read_bytes())
+                write_text(self.path.with_suffix(".previous"), self.path.read_text())
                 self.previous = False
-            tmp.replace(self.path)
+            write_text(self.path, encoded)
             w.restore_button.show()
             w.draft_info.setText(
                 "Draft saved · " + str(len(data["rows"])) + " mixtures"

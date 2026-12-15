@@ -1,5 +1,6 @@
 """Non-destructive analysis of selected measurements and a portable HTML report."""
 
+from common.atomic_write import atomic_open, write_text
 import base64, csv, io, json
 from html import escape
 from pathlib import Path
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
 )
 from analysis.campaigns import target_value
-from ui.qt.history import provenance
+from storage.provenance import provenance
 from ui.qt.plot_data import display_points
 from ui.qt.projects import read, write, button
 from ui.qt.widgets import ChoiceBox, number
@@ -41,7 +42,8 @@ def report(path, figure, text, records, quality):
     figure.savefig(stream, format="png", dpi=180)
     png = base64.b64encode(stream.getvalue()).decode()
     metadata = json.dumps(records, indent=2, default=str, ensure_ascii=False)
-    path.write_text(
+    write_text(
+        path,
         f"""<!doctype html><meta charset="utf-8"><title>Experiment comparison</title>
 <style>body{{margin:3% auto;max-width:980px;font:16px system-ui;color:#122943}}img{{width:100%}}pre{{white-space:pre-wrap;overflow-wrap:anywhere}}@media print{{details>*{{display:block}}}}</style>
 <h1>Experiment comparison</h1><p>Autonomous Flow · Selected measurements</p>
@@ -302,7 +304,7 @@ def open_review(w):
                     path, fig, summary.toPlainText(), provenance(root, records), subset
                 )
             elif extension == "csv":
-                with path.open("w", newline="", encoding="utf-8") as file:
+                with atomic_open(path) as file:
                     out = csv.writer(file)
                     out.writerow(
                         [
@@ -336,7 +338,8 @@ def open_review(w):
                                     ]
                                 )
             else:
-                fig.savefig(path, format=extension, dpi=300, bbox_inches="tight")
+                with atomic_open(path, binary=True) as stream:
+                    fig.savefig(stream, format=extension, dpi=300, bbox_inches="tight")
             note.setText(f"Saved {path.name}")
         except (OSError, ValueError, TypeError) as exc:
             note.setText(str(exc))

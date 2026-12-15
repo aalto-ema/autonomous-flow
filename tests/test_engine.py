@@ -80,7 +80,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(result.workflow_phase, "ready")
         runs = self.engine.repository.list_saved_experiment_runs()
         self.assertEqual(len(runs), 2)
-        from ui.qt.history import provenance
+        from storage.provenance import provenance
 
         info = provenance(self.engine.root, [(runs[0], runs[0].measurements[0])])[0]
         self.assertIn("plumbing", info["mixture"])

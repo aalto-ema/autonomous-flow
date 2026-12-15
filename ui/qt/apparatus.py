@@ -1,5 +1,6 @@
 """Read-only plumbing diagram driven by engine snapshots."""
 
+from common.atomic_write import write_json
 import json
 import math
 from collections.abc import Callable
@@ -167,11 +168,10 @@ class PlumbingDrawing(QWidget):
             return
         if self.dragging and self.layout_path:
             try:
-                temp = self.layout_path.with_suffix(".tmp")
-                temp.write_text(
-                    json.dumps({key: value[:2] for key, value in self.nodes.items()})
+                write_json(
+                    self.layout_path,
+                    {key: value[:2] for key, value in self.nodes.items()},
                 )
-                temp.replace(self.layout_path)
             except OSError:
                 self.setToolTip(
                     "Could not save diagram positions. Physical routing is unchanged."

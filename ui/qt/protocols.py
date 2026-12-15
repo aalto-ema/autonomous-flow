@@ -1,5 +1,6 @@
 """Named acquisition protocols are independent of stock assignments."""
 
+from common.atomic_write import write_json
 import json
 from PySide6.QtWidgets import QInputDialog
 from ui.qt.conditions import payload
@@ -20,9 +21,7 @@ def protocol_tools(w, layout):
                 if name.strip() in methods:
                     raise ValueError("Choose a new method name.")
                 methods[name.strip()] = payload(w.method.settings())
-                temp = path.with_suffix(".tmp")
-                temp.write_text(json.dumps(methods))
-                temp.replace(path)
+                write_json(path, methods)
             elif methods:
                 name, ok = QInputDialog.getItem(
                     w, "Load default method", "Saved methods", sorted(methods), 0, False

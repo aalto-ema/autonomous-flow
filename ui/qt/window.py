@@ -1,5 +1,6 @@
 """Guided desktop workspace. All instrument actions go through the engine."""
 
+from common.atomic_write import atomic_open
 from typing import Any, cast
 from dataclasses import replace
 from ui.qt import workflow, monitor, projects
@@ -2633,7 +2634,7 @@ class MainWindow(QMainWindow):
                                     )
                                 )
                     out.writestr("data.csv", stream.getvalue())
-                    from ui.qt.history import provenance
+                    from storage.provenance import provenance
 
                     selected = [
                         self.result_for_index(i)
@@ -2652,7 +2653,7 @@ class MainWindow(QMainWindow):
                     out.writestr("metadata.json", json.dumps(metadata, indent=2))
                 os.replace(archive, destination)
             self.message.setText("Exported analysis bundle.")
-        except OSError as error:
+        except (OSError, ValueError) as error:
             self.message.setText(str(error))
 
     def repeat_result(self):
@@ -2783,7 +2784,7 @@ class MainWindow(QMainWindow):
         simulation = self.client.info["simulation"]
 
         def write():
-            with open(path, "w", newline="") as stream:
+            with atomic_open(path) as stream:
                 writer = csv.writer(stream)
                 writer.writerow(["series", "x", "current_uA", "simulation"])
                 for label, x, y in series:

@@ -1,5 +1,6 @@
 """Task-focused setup surfaces; commands remain owned by MainWindow/engine."""
 
+from common.atomic_write import write_json
 from PySide6.QtWidgets import (
     QBoxLayout,
     QCheckBox,
@@ -179,15 +180,13 @@ def build_setup(w):
     def save_profile():
         from PySide6.QtWidgets import QFileDialog
         from dataclasses import asdict
-        import json
-        from pathlib import Path
 
         path, _ = QFileDialog.getSaveFileName(
             w, "Save laboratory profile", "plumbing-profile.json", "JSON (*.json)"
         )
         if path:
             try:
-                Path(path).write_text(json.dumps(asdict(w.plumbing), indent=2))
+                write_json(path, asdict(w.plumbing))
             except OSError as exc:
                 w.message.setText(str(exc))
             else:

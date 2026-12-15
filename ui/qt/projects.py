@@ -1,5 +1,6 @@
 """Local project snapshots and filters over persisted experiment metadata."""
 
+from common.atomic_write import write_json
 import json
 import math
 from datetime import datetime
@@ -31,9 +32,7 @@ def read(root, name):
 
 def write(root, name, data):
     path = root / f"operator-{name}.json"
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, allow_nan=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    write_json(path, data)
 
 
 def attach(w, session):

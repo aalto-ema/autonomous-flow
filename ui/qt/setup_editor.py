@@ -1,5 +1,6 @@
 """Edit physical selector assignments as a validated workspace profile."""
 
+from common.atomic_write import write_json
 import json
 from dataclasses import asdict
 from pathlib import Path
@@ -155,7 +156,7 @@ class SetupEditor(QDialog):
                         for r, n, v, _ in self.rows
                     ],
                 }
-                Path(path).write_text(json.dumps(draft, indent=2), encoding="utf-8")
+                write_json(path, draft)
                 self.error.setText("Draft saved.")
             except OSError as error:
                 self.error.setText(str(error))

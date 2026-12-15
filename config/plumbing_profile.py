@@ -1,5 +1,6 @@
 """Workspace plumbing profile shared by controllers and desktop."""
 
+from common.atomic_write import write_json
 import json
 from pathlib import Path
 from dataclasses import asdict
@@ -32,6 +33,4 @@ def parse_plumbing(data):
 
 def save_plumbing(root, profile):
     path = Path(root) / "plumbing.json"
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(asdict(profile), indent=2))
-    temporary.replace(path)
+    write_json(path, asdict(profile))

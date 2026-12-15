@@ -1,5 +1,6 @@
 """Durable, campaign-local adaptive experiments executed by the existing engine."""
 
+from common.atomic_write import write_text
 import json
 import math
 from dataclasses import asdict, fields, replace
@@ -39,15 +40,18 @@ def load(engine):
 def save(engine, state):
     state["updated"] = datetime.now(UTC).isoformat()
     path = engine.root / "campaign.json"
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(state, indent=2, allow_nan=False))
-    temp.replace(path)
+    encoded = json.dumps(state, indent=2, allow_nan=False)
+    write_text(path, encoded)
+    archive_checkpoint(engine, state, encoded)
+
+
+def archive_checkpoint(engine, state, encoded):
+    if not isinstance(state["id"], str) or not state["id"].isalnum():
+        raise ValueError("Invalid campaign identifier")
     archive = engine.root / "campaigns"
     archive.mkdir(exist_ok=True)
     destination = archive / (state["id"] + ".json")
-    temp_archive = destination.with_suffix(".tmp")
-    temp_archive.write_text(path.read_text())
-    temp_archive.replace(destination)
+    write_text(destination, encoded)
 
 
 def validate(engine, spec):
@@ -615,6 +619,10 @@ def run(engine, spec=None, *, resume=False, finish_current=False, waste_space_ml
             raise ValueError(
                 "Resume or finish the existing campaign before creating another."
             )
+        # Before superseding the authoritative checkpoint, repair any missing
+        # archive from a previously interrupted two-file save. Never replay a run.
+        if old:
+            archive_checkpoint(engine, old, json.dumps(old, indent=2, allow_nan=False))
         spec = validate(engine, spec)
         if engine.experiment.snapshot.workflow_phase not in {
             "ready",

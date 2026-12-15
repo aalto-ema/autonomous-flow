@@ -1,5 +1,6 @@
 """Editable apparatus-map connections, separate from calibrated device commands."""
 
+from common.atomic_write import write_json
 import json
 from collections import deque
 from typing import cast
@@ -209,14 +210,10 @@ class ConnectionEditor(QDialog):
                 ],
                 self.nodes,
             )
-            temporary = self.path.with_suffix(".tmp")
-            temporary.write_text(
-                json.dumps(
-                    {"version": 2, "nodes": list(self.nodes), "connections": edges},
-                    indent=2,
-                )
+            write_json(
+                self.path,
+                {"version": 2, "nodes": list(self.nodes), "connections": edges},
             )
-            temporary.replace(self.path)
         except (ValueError, OSError) as error:
             self.error.setText(str(error))
             return

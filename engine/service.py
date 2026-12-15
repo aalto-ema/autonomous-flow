@@ -1,5 +1,6 @@
 """Authoritative command admission and workflow execution, independent of a UI."""
 
+from common.atomic_write import write_json
 import json
 import logging
 import threading
@@ -115,7 +116,7 @@ class ExperimentEngine:
                 raise RuntimeError(
                     "Simulation cannot use an existing unmarked experiment database. Choose a new simulation folder."
                 )
-            mode_file.write_text(json.dumps({"simulation": bool(simulate)}))
+            write_json(mode_file, {"simulation": bool(simulate)})
         self.plumbing = load_plumbing(self.root)
         self.simulation = simulate
         from config.instrument_profile import (
@@ -259,9 +260,7 @@ class ExperimentEngine:
         )
         self.simulation_speed = speed
         pace_file = self.root / "simulation-pacing.json"
-        temporary = pace_file.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"speed": speed}))
-        temporary.replace(pace_file)
+        write_json(pace_file, {"speed": speed})
         if fail_next_measurement:
             from adapters.simulated import SimulatedEmStat
 
