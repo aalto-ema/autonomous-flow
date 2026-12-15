@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
-from controllers.experiment_controller import _experiment_plan_from_payload
+from controllers.plans import experiment_plan_from_payload
 from ui.qt.conditions import payload, summary
 
 
@@ -22,7 +22,7 @@ from storage.provenance import archives
 
 
 def repeat(w, run):
-    from controllers.experiment_controller import _saved_protocol_from_snapshot
+    from controllers.plans import saved_protocol_from_snapshot
 
     if not w.configuration or w.dirty or w.snapshot and w.snapshot.busy:
         raise ValueError(
@@ -33,7 +33,7 @@ def repeat(w, run):
         raise ValueError(
             "This older result lacks a complete recipe. Use its measurement settings instead."
         )
-    plan = _experiment_plan_from_payload(raw)
+    plan = experiment_plan_from_payload(raw)
     original = {
         (s.selector_port, s.source_config_key, s.source_stock_id, s.locked_fraction)
         for s in plan.sources
@@ -46,7 +46,7 @@ def repeat(w, run):
         raise ValueError(
             "Restore the original stock IDs, ports and fixed fractions before repeating"
         )
-    protocol = _saved_protocol_from_snapshot(run.protocol_snapshot)
+    protocol = saved_protocol_from_snapshot(run.protocol_snapshot)
     fractions = {s.source_stock_id: s.fraction for s in plan.sources}
     values = [fractions[e.source_stock_id] for e in w.variable_stocks]
     if (
@@ -230,7 +230,7 @@ def result_label(run, measurement, date):
     if not raw:
         return f"{name} · {date}"
     try:
-        plan = _experiment_plan_from_payload(raw)
+        plan = experiment_plan_from_payload(raw)
     except (ValueError, KeyError, TypeError):
         return f"{name} · {date}"
     recipe = (

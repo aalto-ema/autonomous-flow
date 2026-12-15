@@ -18,10 +18,12 @@ from controllers.experiment_controller import (
     ExperimentProtocolEstimate,
     ManualExperimentPlanRequest,
     PreparedMixture,
-    _experiment_plan_from_payload,
-    _experiment_plan_to_payload,
-    _experiment_protocol_snapshot_to_payload,
-    _saved_protocol_from_snapshot,
+)
+from controllers.plans import (
+    experiment_plan_from_payload,
+    experiment_plan_to_payload,
+    experiment_protocol_snapshot_to_payload,
+    saved_protocol_from_snapshot,
 )
 from controllers.runze_controller import RunzeController
 from fluidics.runze_fluidics import MixtureTransferDiagnostic
@@ -78,7 +80,7 @@ class ExperimentWorkspaceRepositoryTests(unittest.TestCase):
     ) -> dict[str, object]:
         return {
             "workspace_execution_version": 1,
-            "plans": [_experiment_plan_to_payload(plan)],
+            "plans": [experiment_plan_to_payload(plan)],
             "active_index": active_index,
             "play_state": play_state,
             "next_stage": next_stage,
@@ -101,7 +103,7 @@ class ExperimentWorkspaceRepositoryTests(unittest.TestCase):
                     source_config_key=RUNZE_PLUMBING.water.key,
                 ),
             ),
-            protocol_snapshot=_experiment_protocol_snapshot_to_payload(plan),
+            protocol_snapshot=experiment_protocol_snapshot_to_payload(plan),
         )
 
     def test_workspace_state_round_trip_is_atomic(self) -> None:
@@ -584,7 +586,7 @@ class ExperimentWorkspaceRepositoryTests(unittest.TestCase):
                     repository.load_current_source_configuration().revision
                 )
             )
-            protocol = _experiment_protocol_snapshot_to_payload(plan)
+            protocol = experiment_protocol_snapshot_to_payload(plan)
             mixture_id = repository.create_mixture(
                 source_setup_id=source_setup_id,
                 source_configuration_revision=plan.source_configuration_revision,
@@ -713,15 +715,14 @@ class ExperimentPlanCodecTests(unittest.TestCase):
         for plan in plans:
             with self.subTest(measurement_type=plan.measurement_type):
                 self.assertEqual(
-                    _experiment_plan_from_payload(_experiment_plan_to_payload(plan)),
-                    plan,
+                    experiment_plan_from_payload(experiment_plan_to_payload(plan)), plan
                 )
 
     def test_complete_protocol_snapshot_round_trip(self) -> None:
         plan = self._plan()
 
-        restored = _saved_protocol_from_snapshot(
-            _experiment_protocol_snapshot_to_payload(plan)
+        restored = saved_protocol_from_snapshot(
+            experiment_protocol_snapshot_to_payload(plan)
         )
 
         self.assertEqual(restored.measurement_settings, plan.measurement_settings)
@@ -740,13 +741,13 @@ class ExperimentPlanCodecTests(unittest.TestCase):
             between_measurement_displacement_volume_ml=0.075,
         )
 
-        plan_payload = _experiment_plan_to_payload(plan)
-        protocol_payload = _experiment_protocol_snapshot_to_payload(plan)
+        plan_payload = experiment_plan_to_payload(plan)
+        protocol_payload = experiment_protocol_snapshot_to_payload(plan)
         self.assertEqual(plan_payload["version"], 3)
         self.assertEqual(protocol_payload["version"], 2)
 
-        restored_plan = _experiment_plan_from_payload(plan_payload)
-        restored_protocol = _saved_protocol_from_snapshot(protocol_payload)
+        restored_plan = experiment_plan_from_payload(plan_payload)
+        restored_protocol = saved_protocol_from_snapshot(protocol_payload)
 
         self.assertEqual(restored_plan, plan)
         self.assertEqual(restored_protocol.workflow_kind, "stopped_flow")
@@ -767,9 +768,9 @@ class ExperimentPlanCodecTests(unittest.TestCase):
             between_measurement_displacement_volume_ml=None,
         )
 
-        restored_plan = _experiment_plan_from_payload(_experiment_plan_to_payload(plan))
-        restored_protocol = _saved_protocol_from_snapshot(
-            _experiment_protocol_snapshot_to_payload(plan)
+        restored_plan = experiment_plan_from_payload(experiment_plan_to_payload(plan))
+        restored_protocol = saved_protocol_from_snapshot(
+            experiment_protocol_snapshot_to_payload(plan)
         )
 
         self.assertEqual(restored_plan, plan)
@@ -815,12 +816,12 @@ class ExperimentPlanCodecTests(unittest.TestCase):
         self.assertEqual(state.approach_rpm, 5)
 
     def test_incomplete_baseline_plan_is_rejected(self) -> None:
-        payload = _experiment_plan_to_payload(self._plan())
+        payload = experiment_plan_to_payload(self._plan())
         payload.pop("workflow_kind")
         payload.pop("measurement_count")
 
         with self.assertRaises((TypeError, ValueError)):
-            _experiment_plan_from_payload(payload)
+            experiment_plan_from_payload(payload)
 
     def test_stopped_flow_plan_is_accepted_for_execution(self) -> None:
         plan = replace(
@@ -845,11 +846,11 @@ class ExperimentPlanCodecTests(unittest.TestCase):
             measurement_flow_volume_ml=None,
             between_measurement_displacement_volume_ml=0.05,
         )
-        payload = _experiment_protocol_snapshot_to_payload(plan)
+        payload = experiment_protocol_snapshot_to_payload(plan)
         payload["version"] = 3
 
         with self.assertRaisesRegex(ValueError, "Unsupported"):
-            _saved_protocol_from_snapshot(payload)
+            saved_protocol_from_snapshot(payload)
 
 
 if __name__ == "__main__":

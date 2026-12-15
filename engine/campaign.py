@@ -14,10 +14,10 @@ from analysis.campaigns import (
     rank_candidates,
     score_trace,
 )
-from controllers.experiment_controller import (
+from controllers.plans import (
     ExperimentCleanupSettings,
-    _experiment_plan_from_payload,
-    _experiment_plan_to_payload,
+    experiment_plan_from_payload,
+    experiment_plan_to_payload,
 )
 from palmsens.emstat4s import (
     ChronoamperometrySettings,
@@ -363,7 +363,7 @@ def choose(engine, state):
             phase="confirmation" if confirming else "replicate",
             name=name,
             signature=reference["signature"],
-            plan=_experiment_plan_to_payload(plan),
+            plan=experiment_plan_to_payload(plan),
             predicted=None,
             uncertainty=None,
             repeat_of=reference["mixture_id"],
@@ -392,7 +392,7 @@ def choose(engine, state):
                 "phase": "initial" if initial else "adaptive",
                 "signature": key,
                 "name": name,
-                "plan": _experiment_plan_to_payload(plan),
+                "plan": experiment_plan_to_payload(plan),
             }
         except (ValueError, RuntimeError) as exc:
             error = str(exc)
@@ -451,7 +451,7 @@ def record(engine, state):
         for m in r.measurements
         if m.measurement_name == active["name"]
     ]
-    plan = _experiment_plan_from_payload(active["plan"])
+    plan = experiment_plan_from_payload(active["plan"])
     if len(matches) != plan.measurement_count or any(
         m.status != "completed" for _, m in matches
     ):
@@ -683,7 +683,7 @@ def run(engine, spec=None, *, resume=False, finish_current=False, waste_space_ml
                 state["message"] = "Stopped before the selected experiment started."
                 break
             if active["execution"] == "selected":
-                plan = _experiment_plan_from_payload(active["plan"])
+                plan = experiment_plan_from_payload(active["plan"])
                 cost = engine.preflight(plans=(plan,))
                 left = state.get("waste_remaining_ml")
                 if left is not None and left < cost["waste_ml"]:
