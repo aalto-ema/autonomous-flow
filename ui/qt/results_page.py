@@ -32,7 +32,7 @@ def build_results(w):
     w.search_timer = QTimer(w)
     w.search_timer.setSingleShot(True)
     w.search_timer.setInterval(250)
-    w.search_timer.timeout.connect(w.filter_results)
+    w.search_timer.timeout.connect(w.results_actions.filter_results)
     w.search.textChanged.connect(lambda: w.search_timer.start())
     from ui.qt import projects, comparison
 
@@ -43,7 +43,7 @@ def build_results(w):
         "Filters…", lambda: projects.filter_dialog(w), control=True
     )
     tools.addWidget(w.filter_button)
-    tools.addWidget(w.button("Repeat with edits…", w.repeat_result))
+    tools.addWidget(w.button("Repeat with edits…", w.results_actions.repeat_result))
     tools.addWidget(
         w.button("Compare and report…", lambda: comparison.open_review(w), control=True)
     )
@@ -75,15 +75,21 @@ def build_results(w):
     w.result_offset = 0
     pages = QHBoxLayout()
     left.addLayout(pages)
-    w.prev_page = w.button("Newer", lambda: w.change_result_page(-1), control=True)
-    w.next_page = w.button("Older", lambda: w.change_result_page(1), control=True)
+    w.prev_page = w.button(
+        "Newer", lambda: w.results_actions.change_result_page(-1), control=True
+    )
+    w.next_page = w.button(
+        "Older", lambda: w.results_actions.change_result_page(1), control=True
+    )
     pages.addWidget(w.prev_page)
     pages.addWidget(w.next_page)
-    pages.addWidget(w.button("Refresh", w.refresh_results, control=True))
+    pages.addWidget(
+        w.button("Refresh", w.results_actions.refresh_results, control=True)
+    )
     w.selection_timer = QTimer(w)
     w.selection_timer.setSingleShot(True)
     w.selection_timer.setInterval(120)
-    w.selection_timer.timeout.connect(w.load_selected_results)
+    w.selection_timer.timeout.connect(w.results_actions.load_selected_results)
     chart = QWidget()
     right = QVBoxLayout(chart)
     split.addWidget(chart)
@@ -101,9 +107,9 @@ def build_results(w):
         w.button(
             "Update plot",
             lambda: (
-                w.metric_plot()
+                w.results_actions.metric_plot()
                 if w.result_plot_mode.currentIndex()
-                else w.load_result()
+                else w.results_actions.load_result()
             ),
             control=True,
         )
@@ -111,16 +117,19 @@ def build_results(w):
     actions_button = QPushButton("Actions…")
     menu = QMenu(actions_button)
     for title, action in (
-        ("Export loaded measurement curves (CSV)…", w.export_curve),
-        ("Export figure, data and metadata bundle…", w.export_bundle),
-        ("Use selected measurement settings in a new draft", w.reuse_method),
-        ("Open a standalone measurement session…", w.browse_sessions),
+        ("Export loaded measurement curves (CSV)…", w.results_actions.export_curve),
+        ("Export figure, data and metadata bundle…", w.results_actions.export_bundle),
+        (
+            "Use selected measurement settings in a new draft",
+            w.results_actions.reuse_method,
+        ),
+        ("Open a standalone measurement session…", w.results_actions.browse_sessions),
         (
             "Recompute derived metrics for completed measurements",
             lambda: w.call(
                 "experiment",
                 "analyze_completed_measurements",
-                callback=lambda _: w.load_objectives(),
+                callback=lambda _: w.results_actions.load_objectives(),
             ),
         ),
     ):
@@ -139,7 +148,7 @@ def build_results(w):
     right.addWidget(w.result_metric_choice)
     w.result_metric_choice.hide()
     w.result_metric_choice.currentIndexChanged.connect(
-        lambda _: w.draw_selected_metric()
+        lambda _: w.results_actions.draw_selected_metric()
     )
 
     def change_plot(index):
@@ -150,7 +159,7 @@ def build_results(w):
             if index
             else "Select measurements to show their curves here."
         )
-        w.results_selection_changed()
+        w.results_actions.results_selection_changed()
 
     w.result_plot_mode.currentIndexChanged.connect(change_plot)
     w.saved_canvas = FigureCanvasQTAgg(Figure(figsize=(7, 4), tight_layout=True))
@@ -166,7 +175,7 @@ def build_results(w):
     w.mark_peaks = QCheckBox("Label current minimum and maximum")
     w.mark_peaks.toggled.connect(
         lambda: (
-            w.show_comparison(w.loaded_curves)
+            w.results_actions.show_comparison(w.loaded_curves)
             if w._last_measurement and not w.result_plot_mode.currentIndex()
             else None
         )
@@ -194,8 +203,10 @@ def build_results(w):
     drawer.hide()
     detail_toggle.toggled.connect(drawer.setVisible)
     w.metric_rows = []
+    w.comparison_records = []
+    w.loaded_curves = []
     w.result_table.selectionModel().selectionChanged.connect(
-        w.results_selection_changed
+        w.results_actions.results_selection_changed
     )
-    w.result_model.modelReset.connect(w.results_selection_changed)
-    w.refresh_results()
+    w.result_model.modelReset.connect(w.results_actions.results_selection_changed)
+    w.results_actions.refresh_results()

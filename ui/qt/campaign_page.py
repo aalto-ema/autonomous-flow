@@ -811,7 +811,7 @@ class CampaignPage(QWidget):
 
     def finished(self):
         self.waste.setValue(0)
-        self.w.refresh_results()
+        self.w.results_actions.refresh_results()
         self.w.reload_sources()
         self.poll()
 

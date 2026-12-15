@@ -114,7 +114,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertGreater(window.protocol_live.tree.topLevelItemCount(), 10)
                 window.go(4)
                 window.result_table.selectRow(0)
-                window.load_result()
+                window.results_actions.load_result()
                 self.wait(lambda: window._last_measurement is not None)
                 self.assertGreater(window._last_measurement.point_count, 0)
                 self.assertEqual(window.pages.currentIndex(), 4)

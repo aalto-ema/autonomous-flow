@@ -286,7 +286,7 @@ def filter_dialog(w):
             w.filters = f
             w.filter_button.setText(f"Filters ({len(f)})…" if f else "Filters…")
             w.filter_button.setToolTip("\n".join(f"{k} = {v}" for k, v in f.items()))
-        w.filter_results()
+        w.results_actions.filter_results()
         d.accept()
 
     button(line, "Clear filters", lambda: apply(True))

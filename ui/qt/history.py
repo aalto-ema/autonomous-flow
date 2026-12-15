@@ -61,7 +61,7 @@ def repeat(w, run):
         != QMessageBox.StandardButton.Yes
     ):
         return
-    w.adopt_protocol(protocol)
+    w.results_actions.adopt_protocol(protocol)
     w.queue.setRowCount(0)
     w.append_recipe(
         f"Repeat of mixture {run.mixture_id}",
@@ -130,7 +130,7 @@ def browse(w):
                 w.history_measurement_id = record["measurement_ids"][0]
                 w.search.setText(record["name"])
                 w.search_timer.stop()
-                w.filter_results()
+                w.results_actions.filter_results()
 
         def display(i):
             state = items[i]

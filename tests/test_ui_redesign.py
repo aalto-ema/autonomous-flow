@@ -110,17 +110,17 @@ class RedesignTests(unittest.TestCase):
 
                 target = str(Path(directory) / "bundle.zip")
                 with patch(
-                    "ui.qt.window.QFileDialog.getSaveFileName",
+                    "ui.qt.results_actions.QFileDialog.getSaveFileName",
                     return_value=(target, ""),
                 ):
-                    window.export_bundle()
+                    window.results_actions.export_bundle()
                 with zipfile.ZipFile(target) as bundle:
                     info = json.loads(bundle.read("metadata.json"))["experiments"][0]
                     self.assertIn("resolved_plan", info["mixture"])
                 with patch.object(
                     QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
                 ):
-                    window.repeat_result()
+                    window.results_actions.repeat_result()
                 self.wait(lambda: len(window.plans) == 1)
                 self.assertIn("Repeat", window.plans[0].measurement_name)
                 window.go(4)
@@ -134,10 +134,10 @@ class RedesignTests(unittest.TestCase):
                 self.assertIsNone(window._last_measurement)
                 self.assertFalse(window.objective_model.rows)
                 window.result_plot_mode.setCurrentIndex(1)
-                with patch("ui.qt.window.QFileDialog.getSaveFileName") as save:
-                    window.export_bundle()
+                with patch("ui.qt.results_actions.QFileDialog.getSaveFileName") as save:
+                    window.results_actions.export_bundle()
                     save.assert_not_called()
-                window.show_loaded(previous)
+                window.results_actions.show_loaded(previous)
                 self.assertEqual(window.result_plot_mode.currentIndex(), 0)
                 self.assertIs(window._last_measurement, previous)
                 self.assertTrue(window.saved_axes.lines)

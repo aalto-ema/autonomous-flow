@@ -1,7 +1,6 @@
 """Guided desktop workspace. All instrument actions go through the engine."""
 
-from common.atomic_write import atomic_open
-from typing import Any, cast
+from typing import cast
 from dataclasses import replace
 from ui.qt import workflow, monitor, projects
 
@@ -17,7 +16,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
-    QFileDialog,
     QFormLayout,
     QGridLayout,
     QGroupBox,
@@ -56,6 +54,7 @@ from storage.experiment_repository import (
     SourceConfigurationEntry,
     SourceStockComponentInput,
 )
+from ui.qt.results_actions import ResultsActions
 from ui.qt.apparatus import ApparatusView
 from ui.qt.conditions import ROLE as CONDITIONS_ROLE
 from ui.qt.conditions import edit_conditions, row_payload, row_settings
@@ -99,6 +98,10 @@ class MainWindow(QMainWindow):
     search: QLineEdit
     prev_page: QPushButton
     next_page: QPushButton
+    result_offset: int
+    comparison_records: list
+    loaded_curves: list
+    metric_rows: list
     result_table: QTableView
     result_model: RowsModel
     objective_model: RowsModel
@@ -126,6 +129,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, client):
         super().__init__()
+        self.results_actions = ResultsActions(self)
         self.replacement = None
         self.plumbing = load_plumbing(client.root)
         self.client = client
@@ -1381,7 +1385,7 @@ class MainWindow(QMainWindow):
                         "experiment",
                         name,
                         {"prepared_mixture": prepared},
-                        lambda _: self.refresh_results(),
+                        lambda _: self.results_actions.refresh_results(),
                     )
                     if prepared
                     else self.message.setText("Prepare a mixture first.")
@@ -2071,7 +2075,7 @@ class MainWindow(QMainWindow):
                 self.result_offset = 0
                 self.result_table.clearSelection()
             self.invalidate_plan()
-            self.refresh_results()
+            self.results_actions.refresh_results()
             self.reload_sources()
 
         self.call("engine", "run_queue", kwargs, done)
@@ -2140,7 +2144,11 @@ class MainWindow(QMainWindow):
         )
         chart_layout.addWidget(self.canvas, 1)
         chart_layout.addWidget(
-            self.button("Export live curve as CSV…", self.export_live, control=True)
+            self.button(
+                "Export live curve as CSV…",
+                self.results_actions.export_live,
+                control=True,
+            )
         )
         self.event_filter = QComboBox()
         self.event_filter.setAccessibleName("Event severity")
@@ -2249,554 +2257,6 @@ class MainWindow(QMainWindow):
         from ui.qt.results_page import build_results
 
         build_results(self)
-
-    def change_result_page(self, direction):
-        if "results" not in self.pending:
-            self.result_offset = max(0, self.result_offset + direction * 50)
-            self.refresh_results()
-
-    def refresh_results(self):
-        query = self.search.text().strip()
-        offset = self.result_offset
-        filters = dict(self.filters)
-
-        def ready(runs):
-            if (
-                query != self.search.text().strip()
-                or offset != self.result_offset
-                or filters != self.filters
-            ):
-                self.refresh_results()
-                return
-            self.show_results(runs)
-
-        self.run(
-            "results",
-            lambda: projects.page(self.client.experiment, query, offset, filters),
-            ready,
-        )
-
-    def show_results(self, runs):
-        self.next_page.setEnabled(len(runs) > 50)
-        self.prev_page.setEnabled(self.result_offset > 0)
-        previous = {
-            self.result_for_index(i)[1].measurement_id
-            for i in self.result_table.selectionModel().selectedRows()
-        }
-        if getattr(self, "history_measurement_id", None) is not None:
-            previous = {self.history_measurement_id}
-            self.history_measurement_id = None
-        self.result_records = [(run, m) for run in runs[:50] for m in run.measurements]
-        from ui.qt.history import result_label
-
-        self.result_model.replace(
-            [
-                [
-                    run.mixture_id,
-                    m.measurement_id,
-                    result_label(run, m, self.display_date(m.created_at)),
-                    m.measurement_type,
-                    m.status,
-                    self.display_date(m.created_at),
-                ]
-                for run, m in self.result_records
-            ]
-        )
-
-        if self.result_records:
-            row = next(
-                (
-                    i
-                    for i, (_, m) in enumerate(self.result_records)
-                    if m.measurement_id in previous
-                ),
-                next(
-                    (
-                        i
-                        for i, (_, m) in enumerate(self.result_records)
-                        if m.status == "completed"
-                    ),
-                    0,
-                ),
-            )
-            self.result_table.selectRow(
-                self.results_filter.mapFromSource(self.result_model.index(row, 2)).row()
-            )
-
-    @staticmethod
-    def display_date(value):
-        from datetime import datetime
-
-        try:
-            return datetime.fromisoformat(value).astimezone().strftime("%d %b %Y %H:%M")
-        except ValueError:
-            return value
-
-    def filter_results(self, *args):
-        self.result_offset = 0
-        self.refresh_results()
-
-    def result_for_index(self, index):
-        source = self.results_filter.mapToSource(index)
-        if not source.isValid():
-            raise ValueError("Select a saved measurement first.")
-        return self.result_records[source.row()]
-
-    def selected_result(self):
-        selection = self.result_table.selectionModel()
-        current = selection.currentIndex()
-        if selection.isSelected(current):
-            return self.result_for_index(current)
-        rows = selection.selectedRows()
-        if not rows:
-            raise ValueError("Select a saved measurement first.")
-        return self.result_for_index(rows[0])
-
-    def results_selection_changed(self, *args):
-        self.selection_timer.stop()
-        self._last_measurement = None
-        self.loaded_curves = []
-        self.metric_rows = []
-        self.metric_groups = {}
-        self.result_metric_choice.clear()
-        self.objective_model.replace([])
-        self.loaded_note.clear()
-        self.saved_axes.clear()
-        self.saved_axes.set_axis_off()
-        self.saved_canvas.draw_idle()
-        if self.result_table.selectionModel().hasSelection():
-            hint = "Select measurements with compatible axes to compare their curves."
-            if self.result_plot_mode.currentIndex() == 1:
-                hint = "Select a response and substance to compare."
-            self.selection_timer.start()
-        elif self.result_records:
-            hint = "Select one or more measurements to plot."
-        elif self.search.text().strip():
-            hint = "No matching measurements. Clear or change the search."
-        else:
-            hint = "No saved experiment measurements in this workspace."
-        self.result_plot_hint.setText(hint)
-
-    def load_selected_results(self):
-        self.load_objectives()
-        if self.result_plot_mode.currentIndex() == 0:
-            self.load_result()
-        else:
-            self.metric_plot()
-
-    def load_result(self, *args):
-        try:
-            run, m = self.selected_result()
-        except ValueError as error:
-            self.message.setText(str(error))
-            return
-        records = [
-            self.result_for_index(index)
-            for index in self.result_table.selectionModel().selectedRows()
-        ] or [(run, m)]
-        if (
-            len({item.measurement_type == "chronoamperometry" for _, item in records})
-            > 1
-        ):
-            self.result_plot_hint.setText("Choose curves with the same x-axis units.")
-            return
-        selection = tuple(item.measurement_id for _, item in records)
-
-        def loaded(values):
-            if self.result_plot_mode.currentIndex() != 0:
-                return
-            current = tuple(
-                self.result_for_index(i)[1].measurement_id
-                for i in self.result_table.selectionModel().selectedRows()
-            )
-            if current != selection:
-                if current:
-                    self.load_result()
-                return
-            self.show_comparison(values)
-            self.comparison_records = records
-
-        self.run(
-            "load-result",
-            lambda: [
-                self.client.experiment.load_saved_experiment_measurement(
-                    run=r, measurement=item
-                )
-                for r, item in records
-            ],
-            loaded,
-        )
-
-    def show_loaded(self, measurement):
-        self.result_table.clearSelection()
-        self.selection_timer.stop()
-        self.show_comparison([measurement])
-
-    def show_comparison(self, measurements):
-        self.comparison_records = []
-        self.result_plot_mode.setCurrentIndex(0)
-        self.mark_peaks.setEnabled(True)
-        self._last_measurement = measurements[0]
-        self.metric_rows = []
-        self.loaded_curves = measurements
-        self.result_plot_hint.setText(
-            "Showing one measurement. Ctrl/Cmd-click another row to compare."
-            if len(measurements) == 1
-            else f"Comparing {len(measurements)} measurements."
-        )
-        series = [
-            (f"Curve {i + 1} · {s.label}", s.x_values, s.currents_ua)
-            for i, m in enumerate(measurements)
-            for s in m.series
-        ]
-        self.draw_series(series, measurements[0].measurement_type, saved=True)
-        self.saved_axes.set_axis_on()
-        if self.mark_peaks.isChecked():
-            for _, x, y in series:
-                if len(y):
-                    for i in {
-                        max(range(len(y)), key=y.__getitem__),
-                        min(range(len(y)), key=y.__getitem__),
-                    }:
-                        self.saved_axes.annotate(f"{y[i]:.3g} µA", (x[i], y[i]))
-            self.saved_canvas.draw_idle()
-        conditions = []
-        for index in self.result_table.selectionModel().selectedRows():
-            _, record = self.result_for_index(index)
-            conditions.append(
-                f"{record.measurement_name or record.measurement_type} · {self.display_date(record.created_at)}\n"
-                + ", ".join(
-                    f"{key.replace('_', ' ')}: {value}"
-                    for key, value in record.settings.items()
-                )
-            )
-        self.loaded_note.setText(
-            "\n\n".join(conditions)
-            + "\n\nSource files:\n"
-            + "\n".join(
-                f"Curve {i + 1}: {m.file_name}" for i, m in enumerate(measurements)
-            )
-        )
-
-    def metric_plot(self):
-        records = [
-            self.result_for_index(i)
-            for i in self.result_table.selectionModel().selectedRows()
-        ]
-        if not records:
-            self.message.setText("Select the measurement rows to compare.")
-            return
-
-        def fetch():
-            rows = []
-            for run, m in records:
-                metrics = self.client.experiment.current_measurement_objectives(
-                    measurement_id=m.measurement_id
-                )
-                concentrations = (
-                    self.client.repository.mixture_substance_concentrations(
-                        run.mixture_id
-                    )
-                )
-                for c in concentrations:
-                    for metric in metrics:
-                        rows.append(
-                            (
-                                c.substance_label,
-                                metric.metric_name,
-                                metric.unit,
-                                metric.analysis_version,
-                                c.concentration_mol_l,
-                                metric.value,
-                                m.measurement_id,
-                            )
-                        )
-            return rows
-
-        def draw(rows):
-            if self.result_plot_mode.currentIndex() != 1:
-                return
-            current = [
-                self.result_for_index(i)
-                for i in self.result_table.selectionModel().selectedRows()
-            ]
-            if current != records:
-                if current:
-                    self.metric_plot()
-                return
-            groups = {}
-            for substance, metric, unit, version, x, y, identifier in rows:
-                groups.setdefault(
-                    f"{metric} ({unit}, v{version}) vs {substance}", []
-                ).append((x, y, identifier))
-            if not groups:
-                self.result_metric_choice.clear()
-                self.metric_groups = {}
-                self.metric_rows = []
-                self.saved_axes.clear()
-                self.saved_axes.set_axis_off()
-                self.saved_canvas.draw_idle()
-                self.result_plot_hint.setText(
-                    "No paired concentrations and objectives for these rows."
-                )
-                return
-            previous = self.result_metric_choice.currentText()
-            self.metric_groups = groups
-            self.result_metric_choice.blockSignals(True)
-            self.result_metric_choice.clear()
-            self.result_metric_choice.addItems(sorted(groups))
-            self.result_metric_choice.setCurrentIndex(
-                max(0, self.result_metric_choice.findText(previous))
-            )
-            self.result_metric_choice.blockSignals(False)
-            self.draw_selected_metric()
-
-        self.run("metric-plot", fetch, draw)
-
-    def draw_selected_metric(self):
-        key = self.result_metric_choice.currentText()
-        groups = getattr(self, "metric_groups", {})
-        if key not in groups:
-            return
-        self.mark_peaks.setEnabled(False)
-        self.result_plot_hint.setText(
-            "Showing "
-            + key
-            + ". Switch Plot to measurement curves to restore the original data."
-        )
-        self.saved_axes.clear()
-        self.saved_axes.set_axis_on()
-        self.metric_rows = groups[key]
-        self.metric_label = key
-        x, y, _ = zip(*self.metric_rows, strict=True)
-        self.saved_axes.scatter(x, y)
-        self.saved_axes.set_xlabel("Concentration (mol/L)")
-        self.saved_axes.set_ylabel(key.split(" vs ")[0])
-        self.saved_canvas.draw_idle()
-        self.loaded_note.setText(f"{len(x)} selected measurement(s)")
-
-    def export_bundle(self):
-        import csv
-        import io
-        import json
-        import os
-        import tempfile
-        import zipfile
-        from pathlib import Path
-
-        metric_view = self.result_plot_mode.currentIndex() == 1
-        if (metric_view and not self.metric_rows) or (
-            not metric_view and not self._last_measurement
-        ):
-            self.message.setText("Load curves or plot a concentration series first.")
-            return
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export analysis bundle", "analysis.zip", "ZIP (*.zip)"
-        )
-        if not path:
-            return
-        destination = Path(path)
-        try:
-            with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
-                archive = Path(temp) / "bundle.zip"
-                with zipfile.ZipFile(
-                    archive, "w", compression=zipfile.ZIP_DEFLATED
-                ) as out:
-                    image = io.BytesIO()
-                    self.saved_canvas.figure.savefig(image, format="png", dpi=150)
-                    out.writestr("figure.png", image.getvalue())
-                    stream = io.StringIO(newline="")
-                    writer = csv.writer(stream)
-                    if metric_view:
-                        writer.writerow(
-                            ["concentration_mol_l", self.metric_label, "measurement_id"]
-                        )
-                        writer.writerows(self.metric_rows)
-                        metadata: dict[str, Any] = {"analysis": self.metric_label}
-                    else:
-                        writer.writerow(["session", "series", "x", "current_uA"])
-                        metadata = {
-                            "sessions": [
-                                {
-                                    "file": m.file_name,
-                                    "method": m.measurement_type,
-                                    "points": m.point_count,
-                                }
-                                for m in self.loaded_curves
-                            ]
-                        }
-                        for m in self.loaded_curves:
-                            for series in m.series:
-                                writer.writerows(
-                                    (m.file_name, series.label, x, y)
-                                    for x, y in zip(
-                                        series.x_values, series.currents_ua, strict=True
-                                    )
-                                )
-                    out.writestr("data.csv", stream.getvalue())
-                    from storage.provenance import provenance
-
-                    selected = [
-                        self.result_for_index(i)
-                        for i in self.result_table.selectionModel().selectedRows()
-                    ]
-                    if metric_view:
-                        ids = {row[2] for row in self.metric_rows}
-                        selected = [
-                            (r, m) for r, m in selected if m.measurement_id in ids
-                        ]
-                    metadata["experiments"] = provenance(self.client.root, selected)
-                    metadata["simulation"] = self.client.info["simulation"]
-                    metadata["volume_provenance"] = (
-                        "Commanded values are not measured delivery"
-                    )
-                    out.writestr("metadata.json", json.dumps(metadata, indent=2))
-                os.replace(archive, destination)
-            self.message.setText("Exported analysis bundle.")
-        except (OSError, ValueError) as error:
-            self.message.setText(str(error))
-
-    def repeat_result(self):
-        from ui.qt.history import repeat
-
-        try:
-            run, _ = self.selected_result()
-            repeat(self, run)
-        except (KeyError, ValueError, RuntimeError) as error:
-            self.message.setText(str(error))
-
-    def reuse_method(self):
-        try:
-            run, _ = self.selected_result()
-        except ValueError as error:
-            self.message.setText(str(error))
-            return
-        self.run(
-            "reuse",
-            lambda: self.client.experiment.saved_protocol_for_run(run),
-            self.adopt_protocol,
-        )
-
-    def adopt_protocol(self, p):
-        self.method.adopt(p.measurement_settings)
-        self.workflow.setCurrentIndex(p.workflow_kind == "continuous_flow")
-        self.count.setValue(p.measurement_count)
-        self.inlet_rpm.setValue(p.inlet_aspiration_rpm or p.handling_rpm)
-        self.line_rinse.setValue(p.source_line_additional_rinse_volume_ml)
-        self.handling.setValue(p.handling_rpm)
-        self.approach.setValue(p.approach_rpm)
-        self.flow.setValue(p.flow_rpm or 1)
-        self.water.setCurrentIndex(self.water.findData(p.water_distribution))
-        self.rinse.setValue(p.mixing_rinse_volume_ml)
-        self.cycles.setValue(p.mixing_rinse_cycles)
-        self.cell_rinse.setValue(p.flow_cell_rinse_through_volume_ml)
-        if p.between_measurement_displacement_volume_ml:
-            self.displacement.setValue(p.between_measurement_displacement_volume_ml)
-        self.invalidate_plan()
-        self.go(2)
-
-    def load_objectives(self, *args):
-        try:
-            _, m = self.selected_result()
-        except ValueError:
-            return
-
-        def display(items):
-            try:
-                _, current = self.selected_result()
-            except ValueError:
-                return
-            if current.measurement_id != m.measurement_id:
-                self.load_objectives()
-                return
-            self.objective_model.replace(
-                [
-                    [
-                        i.metric_name,
-                        i.value,
-                        i.unit,
-                        i.standard_error,
-                        i.analysis_version,
-                    ]
-                    for i in items
-                ]
-            )
-
-        self.run(
-            "objectives",
-            lambda: self.client.experiment.current_measurement_objectives(
-                measurement_id=m.measurement_id
-            ),
-            display,
-        )
-
-    def browse_sessions(self):
-        def choose(items):
-            if not items:
-                self.message.setText("No standalone measurements saved yet.")
-                return
-            labels = [f"{item.file_name}" for item in items]
-            label, ok = QInputDialog.getItem(
-                self, "Saved sessions", "Choose a measurement:", labels, 0, False
-            )
-            if ok:
-                self.run(
-                    "load-session",
-                    lambda: self.client.emstat.load_saved_measurement(file_name=label),
-                    self.show_loaded,
-                )
-
-        self.run(
-            "sessions", lambda: self.client.emstat.list_saved_measurements(), choose
-        )
-
-    def export_live(self):
-        if not any(len(x) for _, x, _ in self.plot_series.values()):
-            self.message.setText("No live points to export.")
-            return
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export displayed live data", "live.csv", "CSV (*.csv)"
-        )
-        if path:
-            series = [
-                (label, tuple(x), tuple(y)) for label, x, y in self.plot_series.values()
-            ]
-            self.write_curve_csv(path, series)
-
-    def export_curve(self):
-        if self._last_measurement is None:
-            self.message.setText("Load a saved curve before exporting.")
-            return
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export loaded curve", "measurement.csv", "CSV (*.csv)"
-        )
-        if path:
-            series = [
-                (f"{m.file_name} · {s.label}", s.x_values, s.currents_ua)
-                for m in self.loaded_curves
-                for s in m.series
-            ]
-            self.write_curve_csv(path, series)
-
-    def write_curve_csv(self, path, series):
-        import csv
-
-        simulation = self.client.info["simulation"]
-
-        def write():
-            with atomic_open(path) as stream:
-                writer = csv.writer(stream)
-                writer.writerow(["series", "x", "current_uA", "simulation"])
-                for label, x, y in series:
-                    writer.writerows(
-                        (label, a, b, simulation) for a, b in zip(x, y, strict=True)
-                    )
-
-        self.run(
-            "export-csv",
-            write,
-            lambda _: self.message.setText("Curve exported to " + path),
-        )
 
     def _maintenance(self):
         layout = self.layouts[5]
@@ -3180,7 +2640,10 @@ class MainWindow(QMainWindow):
         ][index]
         self.go(3)
         self.call(
-            "emstat", name, {"settings": settings}, lambda _: self.refresh_results()
+            "emstat",
+            name,
+            {"settings": settings},
+            lambda _: self.results_actions.refresh_results(),
         )
 
     def _help(self):
@@ -3284,7 +2747,7 @@ class MainWindow(QMainWindow):
             self.plot_series.clear()
             self.draw_series([])
             self.reload_sources()
-            self.refresh_results()
+            self.results_actions.refresh_results()
             self.poll()
 
         self.run("reconnect", connect, connected)
@@ -3630,7 +3093,7 @@ class MainWindow(QMainWindow):
                 )
             self.invalidate_plan()
             self.complete_panel.hide()
-            self.refresh_results()
+            self.results_actions.refresh_results()
             self.go(5)
 
         self.run(
