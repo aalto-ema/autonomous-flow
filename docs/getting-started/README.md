@@ -304,6 +304,8 @@ A completed row, a trace covering the requested interval and a readable file are
 
 **Laboratory → Instruments**
 
+Install the hardware dependencies in the same environment with `python -m pip install -e ".[hardware]"` and the matching .NET runtime. Choose **Check PalmSens SDK** in the Instruments workspace before connecting. This tests software startup only.
+
 Use this checklist for a supervised first run after the simulation. Have an approved bench method, measured tubing, clean calibration water, a suitable cylinder and waste capacity ready.
 
 [![The same connection controls in simulation. On hardware, choose the actual serial device instead of the simulated entry.](images/connect.png)](images/connect.png)

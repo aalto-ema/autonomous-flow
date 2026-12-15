@@ -2,13 +2,10 @@ import logging.config
 from pathlib import Path
 from typing import Any
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-LOG_DIRECTORY = PROJECT_ROOT / "logs"
-APPLICATION_LOG_FILE = LOG_DIRECTORY / "autonomous_flow.log"
-RUNZE_TRACE_LOG_FILE = LOG_DIRECTORY / "runze_trace.log"
+from common.workspace import default_workspace
 
 
-def _build_logging_config() -> dict[str, Any]:
+def _build_logging_config(directory: Path) -> dict[str, Any]:
     return {
         "version": 1,
         "disable_existing_loggers": False,
@@ -33,7 +30,7 @@ def _build_logging_config() -> dict[str, Any]:
                 "class": "logging.handlers.RotatingFileHandler",
                 "level": "DEBUG",
                 "formatter": "standard",
-                "filename": str(APPLICATION_LOG_FILE),
+                "filename": str(directory / "autonomous_flow.log"),
                 "maxBytes": 5 * 1024 * 1024,
                 "backupCount": 5,
                 "encoding": "utf-8",
@@ -43,7 +40,7 @@ def _build_logging_config() -> dict[str, Any]:
                 "class": "logging.handlers.RotatingFileHandler",
                 "level": "INFO",
                 "formatter": "standard",
-                "filename": str(RUNZE_TRACE_LOG_FILE),
+                "filename": str(directory / "runze_trace.log"),
                 "maxBytes": 10 * 1024 * 1024,
                 "backupCount": 5,
                 "encoding": "utf-8",
@@ -68,10 +65,9 @@ def _build_logging_config() -> dict[str, Any]:
     }
 
 
-def configure_logging() -> Path:
+def configure_logging(root: Path | None = None) -> Path:
     """Configure application-wide logging and return the log path."""
-    LOG_DIRECTORY.mkdir(parents=True, exist_ok=True)
-
-    logging.config.dictConfig(_build_logging_config())
-
-    return APPLICATION_LOG_FILE
+    directory = (root or default_workspace()) / "logs"
+    directory.mkdir(parents=True, exist_ok=True)
+    logging.config.dictConfig(_build_logging_config(directory))
+    return directory / "autonomous_flow.log"

@@ -10,7 +10,13 @@ def load():
         os.environ["DOTNET_ROOT"] = "/usr/local/share/dotnet"
     try:
         return importlib.import_module("pypalmsens")
-    except (ImportError, RuntimeError) as error:
+    except ModuleNotFoundError as error:
+        if error.name == "pypalmsens":
+            raise RuntimeError(
+                'PalmSens SDK is missing. From the project folder run python -m pip install -e ".[hardware]" in the app environment.'
+            ) from error
+        raise RuntimeError(f"PalmSens SDK dependency missing: {error.name}") from error
+    except (ImportError, RuntimeError, OSError) as error:
         raise RuntimeError(
             "PalmSens could not start. Install the .NET 9 runtime for your machine "
             "and check DOTNET_ROOT. You can use --simulate without the SDK."

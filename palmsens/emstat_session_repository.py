@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from common.workspace import default_workspace
 from palmsens import sdk as ps
 from palmsens.data_types import Measurement
 
@@ -16,7 +17,7 @@ from palmsens.emstat4s import EmStatMeasurementType
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MEASUREMENTS_DIRECTORY = Path(__file__).resolve().parents[1] / "measurements"
+DEFAULT_MEASUREMENTS_DIRECTORY = default_workspace() / "measurements"
 
 _SESSION_FILE_NUMBER_WIDTH = 6
 _SESSION_FILE_PATTERN = re.compile(

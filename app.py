@@ -23,12 +23,9 @@ def main():
         help="Directory for engine state, database and measurements",
     )
     options = parser.parse_args()
-    project_root = Path(__file__).resolve().parent
-    base = (
-        project_root
-        if (project_root / "pyproject.toml").exists()
-        else Path.home() / ".autonomous-flow"
-    )
+    from common.workspace import default_workspace
+
+    base = default_workspace()
     root = options.data_dir or base / ("simulation" if options.simulate else ".")
     if options.ui == "nicegui":
         from gui.legacy import main as legacy

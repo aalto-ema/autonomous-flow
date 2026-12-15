@@ -49,6 +49,9 @@ engine-endpoint.json
 engine.lock
 commands.sqlite3*
 engine.log
+engine.log.*
+engine-startup.log
+docs/bench-rack/
 workspace-mode.json
 
 # Workspace calibration measurements and archives

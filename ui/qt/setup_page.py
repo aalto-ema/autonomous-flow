@@ -1,12 +1,14 @@
 """Task-focused setup surfaces; commands remain owned by MainWindow/engine."""
 
 from common.atomic_write import write_json
+from common.sdk_check import check_palmsens
 from PySide6.QtWidgets import (
     QBoxLayout,
     QCheckBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
+    QMessageBox,
     QLabel,
     QScrollArea,
     QVBoxLayout,
@@ -103,6 +105,19 @@ def build_setup(w):
             row.addWidget(
                 w.button("Disconnect", lambda: w.call("emstat", "disconnect"))
             )
+            if not w.client.info["simulation"]:
+                row.addWidget(
+                    w.button(
+                        "Check PalmSens SDK",
+                        lambda: w.run(
+                            "sdk-check",
+                            check_palmsens,
+                            lambda message: QMessageBox.information(
+                                w, "PalmSens SDK", message
+                            ),
+                        ),
+                    )
+                )
             row.addStretch()
     connection.addWidget(
         w.button("Refresh instrument status", lambda: w.call("runze", "refresh_status"))

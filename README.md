@@ -16,12 +16,13 @@ python app.py --simulate
 Simulation uses a separate `simulation/` data folder and generated curves. Launch normally and use **Try simulation** in the top bar to switch workspaces when instruments are idle. In simulation, choose **Connect simulated instruments** on **Home**, then check the virtual line contents in **Laboratory → Bottles and stocks**. Simulation uses the same planning, manual controls, maintenance, acquisition, analysis and export screens. In Monitor, Follow stage switches between plumbing and acquisition on a laptop. On a wide screen both views fit together. To open instrument control directly:
 
 ```sh
+python -m pip install -e ".[hardware]"
 python app.py --hardware
 ```
 
 The equivalent installed command is `autonomous-flow`. A regular wheel installation uses `~/.autonomous-flow/`; a source checkout uses the project directory. Choose another workspace with `--data-dir /path/to/workspace`. Back up the production `data/` and `measurements/` folders before deploying changes to an active laboratory installation.
 
-Real EmStat operations require the .NET runtime matching the installed PyPalmSens SDK; the currently pinned PyPalmSens 1.10 package requests .NET 9 on macOS and Linux. A virtual environment does not install .NET. The loader detects `/usr/local/share/dotnet` on macOS; for another location set `DOTNET_ROOT`. Python and the runtime must have matching architecture. Missing SDK/runtime errors appear when you request a real instrument operation; simulation and desktop startup do not load the SDK.
+Use **Laboratory → Instruments → Check PalmSens SDK** to check the installation without connecting a device. Real EmStat operations require the .NET runtime matching the installed PyPalmSens SDK; the currently pinned PyPalmSens 1.10 package requests .NET 9 on macOS and Linux. A virtual environment does not install .NET. The loader detects `/usr/local/share/dotnet` on macOS; for another location set `DOTNET_ROOT`. Python and the runtime must have matching architecture. Missing SDK/runtime errors appear when you request a real instrument operation; simulation and desktop startup do not load the SDK.
 
 ## First experiment
 

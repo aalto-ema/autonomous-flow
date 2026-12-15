@@ -1,6 +1,6 @@
 import logging
 import threading
-from pathlib import Path
+from common.workspace import default_workspace
 
 from nicegui import Client, ui
 
@@ -9,16 +9,14 @@ from gui.runze_app import RunzeApp
 
 logger = logging.getLogger("gui.app")
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-EXPERIMENT_DATABASE_FILE = PROJECT_ROOT / "data" / "autonomous_flow.sqlite3"
-
 
 def main(root=None, *, simulate=False) -> None:
-    log_file = configure_logging()
+    root = root or default_workspace()
+    log_file = configure_logging(root)
 
     from engine.process import EngineClient
 
-    client = EngineClient(root or PROJECT_ROOT, simulate=simulate)
+    client = EngineClient(root, simulate=simulate)
     controller = client.runze
     emstat_controller = client.emstat
     experiment_controller = client.experiment

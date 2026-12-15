@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import pickle
 import sqlite3
@@ -110,10 +111,6 @@ class CommandJournal:
 
 
 def _serve(root, simulate, ready=None):
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s | %(process)d | %(threadName)s | %(name)s | %(levelname)s | %(message)s",
-    )
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     endpoint = root / "engine-endpoint.json"
@@ -122,6 +119,20 @@ def _serve(root, simulate, ready=None):
     listener = None
     try:
         owner = OwnerLock(root / "engine.lock")
+        if ready is None:
+            logging.basicConfig(
+                handlers=[
+                    RotatingFileHandler(
+                        root / "engine.log",
+                        maxBytes=5 * 1024 * 1024,
+                        backupCount=3,
+                        encoding="utf-8",
+                    )
+                ],
+                level=logging.INFO,
+                format="%(asctime)s | %(process)d | %(threadName)s | %(name)s | %(levelname)s | %(message)s",
+                force=True,
+            )
         engine = ExperimentEngine(root, simulate=simulate)
         journal = CommandJournal(root / "commands.sqlite3")
         auth = os.urandom(32)
@@ -406,7 +417,7 @@ class EngineClient:
             ]
             if simulate:
                 command.append("--simulate")
-            with open(self.root / "engine.log", "ab", buffering=0) as log:
+            with open(self.root / "engine-startup.log", "wb", buffering=0) as log:
                 self._process = EngineProcess(
                     subprocess.Popen(
                         command,
@@ -420,7 +431,8 @@ class EngineClient:
             while time.monotonic() < deadline:
                 if not self._process.is_alive():
                     raise RuntimeError(
-                        "Engine startup failed. See " + str(self.root / "engine.log")
+                        "Engine startup failed. See "
+                        + str(self.root / "engine-startup.log")
                     )
                 if endpoint.exists():
                     try:
@@ -443,7 +455,8 @@ class EngineClient:
                 time.sleep(0.02)
             if info is None:
                 raise TimeoutError(
-                    "Engine startup timed out. See " + str(self.root / "engine.log")
+                    "Engine startup timed out. See "
+                    + str(self.root / "engine-startup.log")
                 )
         if connection is None:
             raise RuntimeError("No engine connection")
