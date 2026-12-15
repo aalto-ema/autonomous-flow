@@ -8,6 +8,9 @@
 - [Project snapshots](getting-started/README.md#case-h-save-a-named-session) and [comparing measurements](getting-started/README.md#case-j-compare-traces-and-share-the-analysis)
 - [Autonomous campaign walkthrough and maps](autonomous-campaigns/index.html)
 
+- [Operating reference](operations.md)
+- [Experiment design roadmap](roadmap.md)
+
 ## Vendor documentation
 
 The project references the Runze Smart SY-01B Syringe Pump (HEX) V1.9 and SV07M Selector Valve V1.3 manuals. Obtain the matching editions for your instruments from the supplier. The repository excludes these PDFs.
@@ -23,11 +26,12 @@ The project references the Runze Smart SY-01B Syringe Pump (HEX) V1.9 and SV07M 
 
 ## Experiment design
 
-- [Autonomous electrochemistry literature, feature evaluation and roadmap](autonomous-experimentation.md)
+- [Autonomous electrochemistry literature](autonomous-experimentation.md)
 
 ## Online documentation
 
 - [PyPalmSens documentation](https://pypalmsens.readthedocs.io/)
+
 ## Desktop migration
 
 - [Installation and operation](../README.md)
@@ -35,5 +39,7 @@ The project references the Runze Smart SY-01B Syringe Pump (HEX) V1.9 and SV07M 
 - [Hardware validation](migration/hardware-validation.md)
 - [Operator workflow review and proposed bench features](ui-redesign/operator-review/README.md)
 
-- [Code review assessment and reliability follow-up (4 December 2026)](code-review-2026-12-04.md)
-- [Grok review assessment and worker-failure fixes (4 December 2026)](grok-review-2026-12-04.md)
+## Historical reviews
+
+- [Code review assessment and reliability follow-up (4 December 2026)](reviews/code-review-2026-12-04.md)
+- [Grok review assessment and worker-failure fixes (4 December 2026)](reviews/grok-review-2026-12-04.md)

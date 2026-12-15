@@ -7,6 +7,8 @@ The migration was implemented in sequence: runtime isolation; backend correction
 | `app.py` | CLI, frontend selection, simulation/data directory selection |
 | `ui/qt/` | Guided screens, background requests, plots, result browsing, user input |
 | `gui/legacy.py` | Optional NiceGUI frontend using engine proxies |
+| `engine/commands.py` | Explicit public operations and per-target admission policies |
+| `controllers/plans.py` | Plan types, volume calculations and workspace serialization |
 | `engine/service.py` | Command admission, queue stage execution, minimum stroke checks, events |
 | `engine/process.py` | Independent engine process, exclusive UI lease, authenticated local IPC, command journal |
 | `engine/ports.py` | Instrument interface without vendor runtime initialization |
@@ -33,7 +35,7 @@ The PalmSens worker isolates pythonnet/.NET from both the UI and engine. SDK com
 - Physical experiment execution is blocked while the checkpoint requires recovery.
 - Imports no longer initialize the PalmSens SDK; macOS default .NET path detection addresses the earlier missing `DOTNET_ROOT` startup failure.
 
-The current schema remains version 1; the ERD was regenerated from it. No production experiment records were migrated or overwritten. Simulation has a distinct default folder and clearly marked generated session contents. A persisted workspace mode prevents reopening simulation data as hardware data or injecting simulation into an existing unmarked experiment database.
+The [database schema](../architecture/database_erd.md) is version 3. Opening an older database applies each missing migration in order. Version 2 adds recipe allowances and measurement indexes. Version 3 adds maintenance RPM to workspace state. Back up the workspace before opening it with a new release. Simulation has a distinct default folder and clearly marked generated session contents. A persisted workspace mode prevents reopening simulation data as hardware data or injecting simulation into an existing unmarked experiment database.
 
 ## Configurable minimum stroke
 
@@ -47,6 +49,8 @@ This is not a calibration model. Syringe conversion, routing dead volumes, clear
 
 ## Scope and limitations
 
-Manual queues, CA/CV/LSV, stopped/continuous flow, repeated stopped-flow measurements, source stocks, plotting, persistence, objectives, maintenance and manual controls are available in Qt. Bayesian proposal selection was not added by the UI migration.
+Manual queues, CA/CV/LSV, stopped/continuous flow, repeated stopped-flow measurements, source stocks, plotting, persistence, objectives, maintenance and manual controls are available in Qt. The [operating reference](../operations.md) covers manual proposals and autonomous campaigns. The engine writes rotating logs to the workspace. Check `engine-startup.log` if startup fails.
+
+The active campaign checkpoint takes precedence over a stale archive of the same campaign. Checkpoint and archive replacements are individually atomic. They do not form one transaction with the SQLite records. After an interruption inspect the saved run and recovery state before resuming.
 
 No physical instrument was moved during implementation. The simulator cannot establish valve sealing, bubble transport, wetting, dead volume, mass delivery, response to cable removal, or effective hardware stopping. Native installers, signing and platform-specific deployment require separate release work; an installable Python wheel is provided by the package build configuration.

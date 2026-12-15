@@ -20,13 +20,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from storage.experiment_repository import SCHEMA_VERSION, ExperimentRepository
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT_PATH = PROJECT_ROOT / "docs" / "architecture" / "database_erd.md"
 
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from storage.experiment_repository import SCHEMA_VERSION, ExperimentRepository
+from common.atomic_write import write_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +82,7 @@ def main() -> int:
         return 1
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(document, encoding="utf-8")
+    write_text(output_path, document)
     print(f"Updated database ERD: {output_path}")
     return 0
 

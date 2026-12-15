@@ -2,7 +2,7 @@
 
 > Generated from the live SQLite schema by `python scripts/generate_database_erd.py`. Do not edit manually.
 
-Schema version: `1` (code supports `1`).
+Schema version: `3` (code supports `3`).
 
 ```mermaid
 erDiagram
@@ -30,6 +30,7 @@ erDiagram
         TEXT maintenance_source_ports_json "NOT NULL"
         TEXT last_operation "NULL"
         TEXT updated_at "NOT NULL"
+        INTEGER maintenance_rpm "NULL"
     }
     measurement_metric_components {
         INTEGER id PK "NOT NULL"
@@ -103,6 +104,11 @@ erDiagram
         TEXT started_at "NULL"
         TEXT finished_at "NULL"
         TEXT error_message "NULL"
+    }
+    recipe_stock_allowance {
+        INTEGER stock_key PK "NOT NULL"
+        REAL amount_ml "NOT NULL"
+        INTEGER after_mixture_id "NOT NULL"
     }
     source_line_physical_states {
         INTEGER selector_port PK "NOT NULL"
