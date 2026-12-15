@@ -53,7 +53,13 @@ def read_groups(handle):
                 if not math.isfinite(measured):
                     raise ValueError("Invalid measured volume")
                 groups[
-                    (row["source"], row["workflow"], row["rpm"], requested, commanded)
+                    (
+                        row["source"].strip(),
+                        row["workflow"].strip(),
+                        rpm,
+                        requested,
+                        commanded,
+                    )
                 ].append(measured)
             except (KeyError, ValueError, TypeError) as error:
                 raise ValueError(f"CSV row {index}: {error}") from error

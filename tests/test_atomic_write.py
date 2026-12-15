@@ -39,10 +39,15 @@ class SafeWriteTests(unittest.TestCase):
 
     def test_balance_report_with_evidence_and_bad_input(self):
         path = self.root / "input.csv"
-        path.write_text(FIELDS + "\nwater,CA,50,1,1,2,3,1\n", encoding="utf-8-sig")
+        path.write_text(
+            FIELDS + "\nwater,CA,50,1,1,2,3,1\nwater,CA,50.0,1,1,3,4,1\n",
+            encoding="utf-8-sig",
+        )
         report, groups = save_report(
             self.root, path, simulation=True, calibration={"revision": 3}
         )
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["n"], 2)
         self.assertEqual(groups[0]["mean_delivered_ml"], 1)
         self.assertEqual(
             json.loads(report.read_text())["calibration_at_import"]["revision"], 3

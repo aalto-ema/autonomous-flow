@@ -82,3 +82,19 @@ Automated tests cover collection, correction, passing and failed verification, i
 Choose **Bottle → mixing vessel** in the collection step. For a 0.2 mL working dose, set **Total in cylinder** to 10 mL and **Doses per cylinder** to 50. Use water and the same tubing and speeds used for delivery. Prepare the line first, then collect all 50 doses into a single cylinder. Each transfer has its own motor-step rounding and air chase. Enter one initial and final reading for the whole collection. Use a cylinder with at least 10% spare capacity and at least 20 readable divisions over the collected volume.
 
 The reported mean dose is total measured volume divided by the number of transfers. This tests average delivery along the route. It cannot resolve variation between individual doses or identify the cause of an error. Repeat the whole collection independently. Route checks never change the syringe correction.
+
+## Independent balance check
+
+1. Open **Design → Review and run** and record the recipe target and pump setting. Divide the displayed µL by 1,000 to get mL. Use the actual workflow and RPM for each observation.
+2. Weigh the same receiver before and after each delivery. Use the density for your liquid and conditions. Save one row per delivery in a UTF-8 CSV using the header below. The numbers are illustrative.
+
+```csv
+source,workflow,rpm,requested_ml,commanded_ml,mass_before_g,mass_after_g,density_g_ml
+Water,stopped flow,100,1.5,1.5,25.000,26.497,0.998
+Water,stopped flow,100,1.5,1.5,26.497,27.984,0.998
+```
+
+3. Open **Laboratory → Calibration → 5 · Review → Check delivery from balance CSV…** and select **Open**. Pick the CSV. Expand the details to compare mean delivery with both the recipe target and the rounded setting. Negative bias means less liquid arrived.
+4. Find the JSON report in `delivery-validation/` in the active workspace. It includes the raw CSV, file digest, group statistics and calibration at import. That context cannot establish which calibration was in force for an older measurement. Importing a report never moves the pump or activates a correction.
+
+For a summary without a workspace report, run `python scripts/validate_delivery.py readings.csv --output summary.csv`.

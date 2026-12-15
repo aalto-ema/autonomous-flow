@@ -30,7 +30,10 @@ class Policy:
 _registry: dict[tuple[str, str], Policy] = {}
 
 
-def declare(target: str, names: str, policy: Policy = Policy()):
+WRITE = Policy()
+
+
+def declare(target: str, names: str, policy: Policy = WRITE):
     for name in names.split():
         key = (target, name)
         if key in _registry:

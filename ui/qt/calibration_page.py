@@ -452,7 +452,7 @@ class CalibrationPage(QWidget):
         layout = QVBoxLayout(dialog)
         self.note(
             layout,
-            "1. Use one row per delivery. Record the before and after masses of the same receiving vessel in grams and the liquid density in g/mL. Use the reviewed recipe target and rounded pump setting in mL.",
+            "1. Use one row per delivery. Record the before and after masses of the same receiving vessel in grams and the liquid density in g/mL. Divide the recipe target and pump setting in µL by 1,000 to enter mL.",
         )
         self.note(
             layout,
@@ -479,7 +479,7 @@ class CalibrationPage(QWidget):
             return
         root = self.w.client.root
         simulation = self.w.client.info["simulation"]
-        data = dict(self.data)
+        client = self.w.client
 
         def ready(result):
             path, groups = result
@@ -498,7 +498,12 @@ class CalibrationPage(QWidget):
 
         self.w.run(
             "balance-report",
-            lambda: save_report(root, file, simulation=simulation, calibration=data),
+            lambda: save_report(
+                root,
+                file,
+                simulation=simulation,
+                calibration=client.engine.calibration_profile(),
+            ),
             ready,
         )
 
