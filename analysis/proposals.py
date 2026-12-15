@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from analysis.gaussian import posterior, sample_mixtures
+
 
 def propose(bounds, available, observations, *, seed=0, strategy="maximize"):
     """Rank feasible candidates by upper confidence bound or posterior deviation."""
@@ -19,33 +21,20 @@ def propose(bounds, available, observations, *, seed=0, strategy="maximize"):
     if low.sum() > available + 1e-10:
         raise ValueError("Lower bounds plus fixed fractions exceed 100%.")
     rng = np.random.default_rng(seed)
-    # Sample feasible points even when the allowed simplex is very small.
-    samples = rng.uniform(low, high, size=(1024, len(low)))
-    span = samples - low
-    scale = np.minimum(
-        1, max(0, available - low.sum()) / np.maximum(span.sum(axis=1), 1e-15)
-    )
-    samples = np.vstack((low, low + span * scale[:, None]))
-    samples = np.unique(np.floor(samples * 1e6 + 1e-9) / 1e6, axis=0)
+    samples = sample_mixtures(rng, low, high, available, 1024)
+    samples = np.vstack((low, samples))
+    samples = np.unique(np.clip(np.floor(samples * 1e6) / 1e6, low, high), axis=0)
     if not observations:
         return samples[np.argmin(np.linalg.norm(samples - (low + high) / 2, axis=1))]
     x = np.asarray([row for row, _ in observations])
 
-    def covariance(a, b):
-        return np.exp(-0.5 * np.sum(((a[:, None, :] - b) / 0.2) ** 2, axis=2))
-
-    kernel = covariance(x, x)
-    kernel.flat[:: len(x) + 1] += 1e-5
-    factor = np.linalg.cholesky(kernel)
-    cross = covariance(x, samples)
-    projected = np.linalg.solve(factor, cross)
-    deviation = np.sqrt(np.maximum(0, 1 - np.sum(projected**2, axis=0)))
-    score = deviation
-    if strategy == "maximize":
-        y = np.asarray([value for _, value in observations])
-        mean = projected.T @ np.linalg.solve(factor, (y - y.mean()) / (y.std() or 1))
-        score = mean + 1.5 * deviation
-    score[cross.max(axis=0) > 1 - 1e-12] = -np.inf
+    y = np.asarray([value for _, value in observations])
+    mean, deviation = posterior(x, y, samples)
+    score = deviation if strategy == "explore" else mean + 1.5 * deviation
+    repeated = np.any(
+        np.all(np.isclose(samples[:, None, :], x, rtol=0, atol=1e-9), axis=2), axis=1
+    )
+    score[repeated] = -np.inf
     if not np.isfinite(score).any():
         raise ValueError("All candidate recipes have already been measured.")
     return samples[np.argmax(score)]

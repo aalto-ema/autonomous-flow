@@ -81,7 +81,10 @@ def calculate_maps(state, pairs, reference):
         grids.append(points)
     # All pairs share one GP factorization instead of fitting the same data per map.
     means, std = posterior(
-        normalize(x, variables), y, normalize(np.concatenate(grids), variables)
+        normalize(x, variables),
+        y,
+        normalize(np.concatenate(grids), variables),
+        version=state["spec"].get("model_version", 1),
     )
     offset = 0
     for item in result["maps"]:

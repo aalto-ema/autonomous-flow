@@ -4,28 +4,10 @@ import math
 
 import numpy as np
 
+from analysis.gaussian import MODEL_VERSION, posterior as posterior, sample_mixtures
+
 TARGET_VERSION = "2.0"
 MODES = {"hotspot": 0.2, "balanced": 1.0, "screening": None}
-
-
-def posterior(x, y, candidates):
-    """Fixed RBF GP on normalized inputs; deviation is model uncertainty in µA."""
-    candidates = np.asarray(candidates, dtype=float)
-    if not len(x):
-        return np.zeros(len(candidates)), np.ones(len(candidates))
-    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
-    scale = max(float(np.std(y)), abs(float(np.mean(y))) * 0.05, 1e-6)
-    center = float(np.mean(y))
-
-    def kernel(a, b):
-        return np.exp(-0.5 * np.sum(((a[:, None, :] - b) / 0.25) ** 2, axis=2))
-
-    k = kernel(x, x) + np.eye(len(x)) * 1e-4
-    factor = np.linalg.cholesky(k)
-    projected = np.linalg.solve(factor, kernel(x, candidates))
-    mean = center + scale * projected.T @ np.linalg.solve(factor, (y - center) / scale)
-    deviation = scale * np.sqrt(np.maximum(0, 1 - np.sum(projected**2, axis=0)))
-    return mean, deviation
 
 
 def normalize(values, variables):
@@ -35,7 +17,15 @@ def normalize(values, variables):
 
 
 def rank_candidates(
-    variables, records, *, seed, mode, initial, fraction_budget=None, exact=False
+    variables,
+    records,
+    *,
+    seed,
+    mode,
+    initial,
+    fraction_budget=None,
+    exact=False,
+    version=MODEL_VERSION,
 ):
     if mode not in MODES:
         raise ValueError("Choose hotspot, screening or balanced acquisition.")
@@ -46,7 +36,17 @@ def rank_candidates(
     indices = [
         i for i, v in enumerate(variables) if v.get("key", "").startswith("fraction:")
     ]
-    if fraction_budget is not None and indices:
+    if fraction_budget is not None and indices and version == MODEL_VERSION:
+        candidates[:, indices] = sample_mixtures(
+            rng,
+            low[indices],
+            high[indices],
+            fraction_budget,
+            len(candidates),
+            exact=exact,
+        )
+    elif fraction_budget is not None and indices:
+        # Preserve the seeded trajectory of legacy checkpoints.
         # Draw on the bounded simplex. Randomize the dependent stock to
         # avoid always putting the residual on the same component.
         for point in candidates:
@@ -73,6 +73,7 @@ def rank_candidates(
         [normalize(r["values"], variables) for r in completed],
         [r["target"] for r in completed],
         z,
+        version=version,
     )
     if initial or not completed:
         order = np.arange(len(candidates))

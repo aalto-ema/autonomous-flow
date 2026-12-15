@@ -7,6 +7,7 @@ from dataclasses import asdict, fields, replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from analysis.gaussian import MODEL_VERSION
 from analysis.campaigns import (
     TARGET_VERSION,
     best_group,
@@ -242,6 +243,7 @@ def validate(engine, spec):
     spec["exact_fractions"] = exact
     spec["fixed_fraction"] = fixed
     spec["source_revision"] = configuration.revision
+    spec["model_version"] = MODEL_VERSION
     spec["target"]["version"] = TARGET_VERSION
     return spec
 
@@ -377,6 +379,7 @@ def choose(engine, state):
         initial=initial,
         fraction_budget=spec.get("fraction_budget"),
         exact=spec.get("exact_fractions", False),
+        version=spec.get("model_version", 1),
     ):
         if engine._abort.is_set():
             raise RuntimeError("Campaign cancelled during candidate selection")

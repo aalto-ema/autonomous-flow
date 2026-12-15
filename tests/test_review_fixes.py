@@ -105,7 +105,9 @@ class ReviewRegressions(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "old.sqlite3"
-            with sqlite3.connect(path) as old:
+            from contextlib import closing
+
+            with closing(sqlite3.connect(path)) as old:
                 old.executescript(_SCHEMA)
                 old.execute("PRAGMA user_version=1")
             repo = ExperimentRepository(path)
