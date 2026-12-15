@@ -247,12 +247,12 @@ A row makes a fresh mixture. Several measurements of one mixture and several fre
 
 Look at both the small recipe table and the larger liquid budget. They answer different questions.
 
-[![In this run about 1.49 mL goes into the mixture, while the estimated total water draw is 13.25 mL.](images/review.png)](images/review.png)
+[![In this run about 1.49 mL goes into the mixture, while the estimated total water draw is 13.40 mL.](images/review.png)](images/review.png)
 
-*In this run about 1.49 mL goes into the mixture, while the estimated total water draw is 13.25 mL.*
+*In this run about 1.49 mL goes into the mixture, while the estimated total water draw is 13.40 mL.*
 
-1. Check **one experiment** with CA at 0.5 V for 5 s. Verify the only recipe source is water. **Recipe target** is the calculated share for that mixture. **Pump setting** rounds it to motor steps using the active calibration.
-2. Select **Show pump steps, strokes and rounding** for detail. Neither number is a cylinder reading. Look below for **Estimated draw including priming and rinses** and the waste estimate. Values depend on plumbing, calibration and line state.
+1. Check **one experiment** with CA at 0.5 V for 5 s. Verify the only recipe source is water. The table shows µL (1,000 µL = 1 mL). **Recipe target** is the calculated share for that mixture. **Pump setting** rounds it to motor steps using the active calibration.
+2. Select **Show pump steps, strokes and rounding** for detail. Neither number is a cylinder reading. Look below for **Estimated draw including priming and rinses** and the waste estimate. Values depend on plumbing, calibration and line state. For a batch, **Same liquid steps as** appears when rows have the same ordered liquid transfers, step totals and stroke counts. Keep intentional repeats. Check whether a small requested change disappeared during rounding. Methods can differ.
 3. For this simulation, leave **Free waste space** at **Unchecked**. At the bench verify available liquid and waste space with a margin. Enter the remaining usable waste capacity in mL. Unchecked skips this comparison.
 4. Scroll through **Protocol overview**. If the route, count and estimates match, click **Start reviewed queue** once. Monitor opens automatically.
 

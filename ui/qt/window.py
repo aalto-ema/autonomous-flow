@@ -55,6 +55,7 @@ from storage.experiment_repository import (
     SourceStockComponentInput,
 )
 from ui.qt.results_actions import ResultsActions
+from ui.qt.delivery_review import matching_strokes, volume_ul
 from ui.qt.apparatus import ApparatusView
 from ui.qt.conditions import ROLE as CONDITIONS_ROLE
 from ui.qt.conditions import edit_conditions, row_payload, row_settings
@@ -1292,25 +1293,24 @@ class MainWindow(QMainWindow):
             [
                 "Experiment",
                 "Source",
-                "Recipe target (mL)",
-                "Pump setting (mL)",
+                "Recipe target (µL)",
+                "Pump setting (µL)",
                 "Steps",
                 "Strokes",
                 "Rounding %",
             ]
         )
         self.review_methods, self.review_methods_model = table(
-            ["Experiment", "Electrochemical conditions"]
+            ["Experiment", "Electrochemical conditions", "Same liquid steps as"]
         )
         self.review_methods.setFixedHeight(68)
         layout.addWidget(self.review_methods)
         self.preview.setFixedHeight(104)
-        self.note(
-            layout,
-            "Recipe target is the volume calculated from your recipe. Pump setting is that target rounded to whole syringe motor steps. Neither is a measured delivered volume; tubing, calibration and bubbles affect actual delivery.",
+        self.delivery_note = self.note(
+            layout, "Review the plan to see recipe and pump volumes in µL."
         )
         layout.addWidget(self.preview)
-        details = QCheckBox("Show pump steps, strokes and rounding")
+        self.step_details = details = QCheckBox("Show pump steps, strokes and rounding")
         details.toggled.connect(
             lambda visible: [
                 self.preview.setColumnHidden(col, not visible) for col in (4, 5, 6)
@@ -1410,6 +1410,11 @@ class MainWindow(QMainWindow):
         self.draft_revision = getattr(self, "draft_revision", 0) + 1
         if hasattr(self, "plan_summary"):
             self.resources.hide()
+            self.delivery_note.setText(
+                "Inputs changed. Review again to refresh the pump settings."
+            )
+            self.preview_model.replace([])
+            self.review_methods_model.replace([])
             self.budget = None
             self.plan_summary.setText(
                 "Inputs changed. Review the delivery plan again before starting."
@@ -1458,7 +1463,10 @@ class MainWindow(QMainWindow):
                     if parts and total < 1:
                         parts.append(f"Water {1 - total:.1%}")
                     composition = ", ".join(parts) or "water only"
-                    description = f"{condition_summary(row_settings(self, r))} · {composition} · {self.workflow.currentText()} · {self.count.value() if self.workflow.currentIndex() == 0 else 1} measurements"
+                    readings = (
+                        self.count.value() if self.workflow.currentIndex() == 0 else 1
+                    )
+                    description = f"{condition_summary(row_settings(self, r))} · {composition} · {self.workflow.currentText()} · {readings} measurement{'s' if readings != 1 else ''}"
                     item.setToolTip(description)
                     if item.text() == item.data(Qt.ItemDataRole.UserRole):
                         blocked = self.queue.blockSignals(True)
@@ -1984,16 +1992,34 @@ class MainWindow(QMainWindow):
                     [
                         i,
                         names.get(t.source_config_key, t.source_config_key),
-                        f"{t.requested_volume_ml:.6f}",
-                        f"{t.nominal_volume_ml:.6f}",
+                        volume_ul(t.requested_volume_ml),
+                        volume_ul(t.nominal_volume_ml),
                         t.syringe_steps,
                         t.liquid_stroke_count,
                         f"{t.rounding_error_percent:+.4f}",
                     ]
                 )
+        matches = matching_strokes(plans)
+        verified = (budget or {}).get("calibration", {}).get("verified_at")
+        status = (
+            "Syringe correction recorded " + str(verified)
+            if verified
+            else "No syringe verification on file"
+        )
+        if self.client.info["simulation"]:
+            status = "Simulation · " + status
+        explanation = "Recipe target is calculated. Pump setting rounds to whole steps. Actual delivery requires measurement."
+        if matches:
+            explanation += " Matching liquid steps can occur for repeats or different targets that round to the same settings. Compare methods separately."
+        self.delivery_note.setText(f"{status} · {explanation}")
+        self.review_methods.setColumnHidden(2, not matches)
         self.review_methods_model.replace(
             [
-                [i, condition_summary(p.measurement_settings)]
+                [
+                    i,
+                    condition_summary(p.measurement_settings),
+                    f"Experiment {matches[i]}" if i in matches else "—",
+                ]
                 for i, p in enumerate(plans, 1)
             ]
         )
@@ -2009,7 +2035,7 @@ class MainWindow(QMainWindow):
             )
         self.preview.resizeColumnsToContents()
         for col in (4, 5, 6):
-            self.preview.setColumnHidden(col, True)
+            self.preview.setColumnHidden(col, not self.step_details.isChecked())
         self.plan_summary.setText(
             f"{len(plans)} experiment(s), {sum(p.total_mixture_volume_ml for p in plans):.3f} mL requested mixture total. Commanded volumes are nominal step conversions; delivery requires physical calibration. Priming and cleanup use additional liquid."
         )
@@ -2022,9 +2048,6 @@ class MainWindow(QMainWindow):
             sources = " · ".join(
                 f"{names.get(k, k)} {v:.2f} mL" for k, v in budget["draws"].items()
             )
-            calibration = budget["calibration"].get(
-                "verified_at", "Nominal syringe, no verification recorded"
-            )
             notice = (
                 f"Inspect unknown source lines on ports {budget['unknown']} before priming."
                 if budget["unknown"]
@@ -2035,7 +2058,7 @@ class MainWindow(QMainWindow):
                 f"Estimated draw including priming and rinses · {sources}\n"
                 f"Allow at least {budget['waste_ml']:.2f} mL waste capacity plus margin. "
                 f"Peak syringe fill {budget['peak_ml']:.3f} / {budget['capacity_ml']:.3f} mL.\n"
-                f"{calibration} · {notice}"
+                f"{notice}"
             )
         self.stage_index.setMaximum(max(1, len(plans)))
         if plans:

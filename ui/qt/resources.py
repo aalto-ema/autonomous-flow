@@ -21,8 +21,9 @@ class Budget(QWidget):
                     recipes.get(t.source_config_key, 0) + t.nominal_volume_ml
                 )
         total = sum(budget["draws"].values())
+        readings = sum(p.measurement_count for p in plans)
         text = QLabel(
-            f"{len(plans)} mixtures   /   {sum(p.measurement_count for p in plans)} readings   /   {budget['seconds'] / 60:.1f} min nominal   /   {budget['waste_ml']:.2f} mL waste + margin"
+            f"{len(plans)} mixture{'s' if len(plans) != 1 else ''}   /   {readings} reading{'s' if readings != 1 else ''}   /   {budget['seconds'] / 60:.1f} min nominal   /   {budget['waste_ml']:.2f} mL waste + margin"
         )
         text.setWordWrap(True)
         self.box.addWidget(text)
