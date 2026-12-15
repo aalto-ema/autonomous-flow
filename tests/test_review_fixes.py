@@ -6,7 +6,7 @@ from unittest.mock import patch
 import numpy as np
 
 from engine.process import EngineClient
-from engine.service import direct_command
+from engine.commands import policy_for
 from ui.qt.plot_data import display_points
 from runze.bus import RunzeBus, RunzeCommunicationError
 
@@ -22,9 +22,10 @@ class ReviewRegressions(unittest.TestCase):
         self.assertEqual((a[0], a[-1]), (x[0], x[-1]))
 
     def test_stop_and_pause_bypass_journal(self):
-        for name in ("request_pause", "abort", "water_substance"):
-            self.assertTrue(direct_command(name))
-        self.assertFalse(direct_command("prepare_mixture"))
+        for name in ("request_pause", "abort"):
+            self.assertEqual(policy_for("engine", name).kind, "priority")
+        self.assertTrue(policy_for("repository", "water_substance").direct)
+        self.assertFalse(policy_for("experiment", "prepare_mixture").direct)
 
     def test_commanded_volume_requires_an_identifiable_source(self):
         from storage.experiment_repository import ExperimentRepository, MixtureComponent

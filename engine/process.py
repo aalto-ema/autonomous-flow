@@ -18,7 +18,8 @@ from multiprocessing.connection import Client, Listener
 from pathlib import Path
 from uuid import uuid4
 
-from engine.service import ExperimentEngine, PRIORITY, direct_command
+from engine.service import ExperimentEngine
+from engine.commands import policy_for, CommandError, failure, UnsupportedCommand
 
 
 @dataclass(frozen=True)
@@ -176,15 +177,9 @@ def _serve(root, simulate, ready=None):
                 mutation = False
                 journal_started = False
                 try:
-                    if (
-                        target not in engine.targets
-                        or name.startswith("_")
-                        or name
-                        in {"invoke", "targets", "instrument", "root", "publish"}
-                    ):
-                        raise ValueError("Unsupported engine request")
-                    attribute = getattr(engine.targets[target], name)
+                    policy = policy_for(target, name)
                     if kind == "get":
+                        attribute = getattr(engine.targets[target], name)
                         response = (
                             "result",
                             CallableAttribute(name)
@@ -192,7 +187,7 @@ def _serve(root, simulate, ready=None):
                             else attribute,
                         )
                     else:
-                        mutation = not direct_command(name)
+                        mutation = not policy.direct
                         if mutation:
                             old = journal.begin(
                                 identifier, (target, name, args, kwargs)
@@ -219,7 +214,7 @@ def _serve(root, simulate, ready=None):
                         response = ("result", result)
                         closing = target == "engine" and name == "close"
                 except BaseException as error:
-                    response = ("error", f"{type(error).__name__}: {error}")
+                    response = failure(error)
                 try:
                     if journal_started:
                         journal.finish(identifier, response)
@@ -242,7 +237,15 @@ def _serve(root, simulate, ready=None):
                     if message == "detach":
                         break
                     identifier, kind, target, name, args, kwargs = message
-                    if kind == "get" or direct_command(name) and name not in PRIORITY:
+                    try:
+                        policy = policy_for(target, name)
+                        if kind not in ("get", "call"):
+                            raise UnsupportedCommand("Unsupported request type")
+                    except UnsupportedCommand as error:
+                        send(identifier, failure(error))
+                        continue
+                    priority = policy.kind == "priority"
+                    if kind == "get" or policy.kind == "read":
                         pool = (
                             status_reads
                             if target == "engine" and name == "snapshot"
@@ -253,11 +256,11 @@ def _serve(root, simulate, ready=None):
                     token = None
                     epoch = None
                     with dispatch:
-                        reject = bool(active) and name not in PRIORITY
+                        reject = bool(active) and not priority
                         if not reject:
                             token = object()
                             active.add(token)
-                            if name in PRIORITY:
+                            if priority:
                                 generation += 1
                             epoch = generation
                     if reject:
@@ -334,7 +337,7 @@ class RemoteController:
             def method(*args, **kwargs):
                 return self._client.request(
                     "call", self._target, name, args, kwargs
-                ).result(timeout=5 if direct_command(name) else None)
+                ).result(timeout=5 if policy_for(self._target, name).direct else None)
 
             setattr(self, name, method)
             return method
@@ -474,7 +477,11 @@ class EngineClient:
                     if kind == "result":
                         future.set_result(value)
                     else:
-                        future.set_exception(RuntimeError(value))
+                        future.set_exception(
+                            CommandError(*value)
+                            if isinstance(value, tuple)
+                            else RuntimeError(value)
+                        )
         except (OSError, EOFError, AttributeError, ValueError, TypeError):
             with self._lock:
                 self.disconnected = True

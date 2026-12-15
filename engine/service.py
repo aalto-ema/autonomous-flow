@@ -18,71 +18,7 @@ from storage.experiment_repository import ExperimentRepository, SourceConfigurat
 logger = logging.getLogger(__name__)
 
 
-READ_ONLY = frozenset(
-    [
-        "available_result_source_scopes",
-        "current_measurement_objectives",
-        "current_recipe_allowances",
-        "current_source_setup_id",
-        "current_source_setup_identity",
-        "data_since",
-        "events",
-        "events_since",
-        "list_completed_measurements_for_analysis",
-        "list_measurement_metrics",
-        "list_metric_observations",
-        "list_saved_experiment_runs",
-        "list_saved_measurements",
-        "list_source_stocks",
-        "list_substances",
-        "load_current_source_configuration",
-        "load_experiment_workspace_state",
-        "load_saved_experiment_measurement",
-        "load_run_protocol",
-        "load_saved_measurement",
-        "load_saved_measurement_session",
-        "mixture_substance_concentrations",
-        "objective_experiment_summaries",
-        "objective_observations",
-        "saved_protocol_for_run",
-        "settings_fingerprint",
-        "snapshot",
-        "campaign_status",
-        "calibration_profile",
-        "preflight",
-        "source_fraction_for_concentration",
-        "source_line_state_editable",
-        "source_setup_identity",
-        "source_setup_members",
-        "source_stock",
-        "syringe_capacity_ml",
-        "syringe_estimated_move_duration_s_from_steps",
-        "syringe_estimated_move_duration_s_from_volume_ml",
-        "syringe_flow_rate_ml_per_min_from_rpm",
-        "syringe_ready",
-        "syringe_rpm_options_from_ml_per_min",
-        "syringe_state",
-        "water_substance",
-    ]
-)
-PRIORITY = frozenset(
-    [
-        "abort",
-        "abort_measurement",
-        "cancel_manual_play_pause",
-        "cancel_sequence_stop",
-        "emergency_stop",
-        "emergency_stop_active",
-        "request_manual_play_pause",
-        "request_pause",
-        "request_campaign_stop",
-        "request_sequence_stop",
-    ]
-)
-
-
-def direct_command(name):
-    return name in READ_ONLY or name in PRIORITY
+from engine.commands import policy_for
 
 
 @dataclass(frozen=True)
@@ -547,29 +483,14 @@ class ExperimentEngine:
         )
 
     def invoke(self, target, name, args=(), kwargs=None, *, still_current=None):
-        if target not in self.targets or name.startswith("_"):
-            raise ValueError("Unknown command")
-        obj = self.targets[target]
-        attr = getattr(obj, name)
+        policy = policy_for(target, name)
+        attr = getattr(self.targets[target], name)
         if not callable(attr):
+            if not policy.direct or args or kwargs:
+                raise ValueError("Invalid property request")
             return attr
-        if direct_command(name):
+        if policy.direct:
             return attr(*args, **(kwargs or {}))
-        if name in {
-            "run_queue",
-            "run_campaign",
-            "prepare_mixture",
-            "run_experiment",
-            "run_flow_cell_measurement",
-            "prime_required_sources",
-            "start_manual_play",
-            "configure_plumbing",
-            "wash_all_lines",
-            "replace_source_configuration",
-        } and self._calibration._load().get("restore_required"):
-            raise ValueError(
-                "Finish calibration: move OUT to waste and run the purge in Setup → Calibration before experiments or configuration changes"
-            )
         # Reset only on admission, never inside a nested queue or after
         # publishing 'started'. A stop covers every stage of this command.
         with self._signal_lock:
@@ -582,77 +503,47 @@ class ExperimentEngine:
             self._abort.clear()
             self._pause.clear()
             self._campaign_stop.clear()
-        if not name.startswith("calibration_"):
+        if not policy.calibration:
             self._calibration.prepared = None
         self._operation = name.replace("_", " ")
         self._error = None
         self.publish("started", self._operation)
         try:
-            if self.emstat.busy and target != "emstat" and name != "recover_instrument":
+            if policy.needs_clean_path and self._calibration._load().get(
+                "restore_required"
+            ):
+                raise ValueError(
+                    "Finish calibration: move OUT to waste and run the purge in Laboratory → Calibration before experiments or configuration changes"
+                )
+            if self.emstat.busy and not policy.during_measurement:
                 raise RuntimeError(
                     "Measurement is still active or stopping; wait for recovery"
                 )
-            if self.experiment.snapshot.workflow_phase == "recovery_required" and (
-                name == "run_queue"
-                or target == "experiment"
-                and name
-                in {
-                    "prime_required_sources",
-                    "prepare_mixture",
-                    "run_experiment",
-                    "run_flow_cell_measurement",
-                    "start_manual_play",
-                }
+            if (
+                policy.blocked_in_recovery
+                and self.experiment.snapshot.workflow_phase == "recovery_required"
             ):
                 raise RuntimeError(
                     "Inspect and complete recovery before starting another experiment"
                 )
-            if name in {
-                "run_queue",
-                "resume_manual_play",
-                "discard_manual_play",
-                "start_manual_play",
-            }:
+            if policy.blocked_by_campaign:
                 campaign = self.campaign_status()
                 if campaign and campaign["status"] in {"paused", "running"}:
                     raise RuntimeError(
                         "Use Autonomous to resume or stop the active campaign first"
                     )
-            if target == "experiment" and name == "wash_all_lines":
-                campaign = self.campaign_status()
-                if campaign and campaign["status"] not in {
-                    "completed",
-                    "failed",
-                    "stopped",
-                }:
-                    raise RuntimeError("Finish or stop the campaign before washing.")
-            if target == "experiment" and name in {
-                "prepare_mixture",
-                "run_experiment",
-                "start_manual_play",
-                "build_experiment_plan",
-                "build_manual_experiment_plans",
-            }:
-                if name in {"prepare_mixture", "run_experiment"}:
-                    if args or "plan" not in (kwargs or {}):
-                        raise TypeError("Pass plan as a keyword argument")
-                    self.validate_transfer_plan((kwargs or {})["plan"])
-            direct_visual = target == "runze" and name in {
-                "aspirate",
-                "dispense",
-                "empty_syringe",
-                "move_selector_to_port",
-                "reset_syringe",
-                "reset_selector_to_home",
-            }
+            if policy.plan_input:
+                if args or "plan" not in (kwargs or {}):
+                    raise TypeError("Pass plan as a keyword argument")
+                self.validate_transfer_plan((kwargs or {})["plan"])
+            direct_visual = policy.manual_motion
             visual_name = name.replace("_", " ") + " " + str(kwargs or {})
             if direct_visual:
                 self.protocol_tracker.observe(visual_name, "runze", "started")
             lease = None
             if (
                 not self.simulation
-                and target in {"runze", "emstat"}
-                and name == "connect"
+                and policy.connect
                 and target not in self._device_leases
             ):
                 from common.device_lease import DeviceLease
@@ -675,14 +566,14 @@ class ExperimentEngine:
                 self.protocol_tracker.observe(visual_name, "runze", "completed")
             if lease:
                 self._device_leases[target] = lease
-            if name == "disconnect" and target in self._device_leases:
+            if policy.disconnect and target in self._device_leases:
                 self._device_leases.pop(target).close()
-            if name in {"build_experiment_plan", "build_manual_experiment_plans"}:
+            if policy.plan_output:
                 plans = result if isinstance(result, tuple) else (result,)
                 self.check_recipe_allowances(plans)
                 for plan in plans:
                     self.validate_transfer_plan(plan)
-            if name in {"replace_source_configuration", "create_source_stock"}:
+            if policy.refresh_sources:
                 self._refresh_protocol_sources()
             self.publish("completed", self._operation)
             return result

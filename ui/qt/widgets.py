@@ -29,6 +29,19 @@ def stock_display_name(stock):
     return f"{stock.batch_name} · {stock.label}" if stock.batch_name else stock.label
 
 
+class TaskFailure(str):
+    """Keep the original message usable by Qt labels and carry the engine code."""
+
+    code: str
+    detail: str
+
+    def __new__(cls, error):
+        result = super().__new__(cls, str(error))
+        result.code = getattr(error, "code", type(error).__name__)
+        result.detail = getattr(error, "detail", str(error))
+        return result
+
+
 class Tasks(QObject):
     finished = Signal(str, object, object)
 
@@ -37,7 +50,7 @@ class Tasks(QObject):
             try:
                 self.finished.emit(key, function(), None)
             except BaseException as error:
-                self.finished.emit(key, None, str(error))
+                self.finished.emit(key, None, TaskFailure(error))
 
         threading.Thread(target=work, name=f"ui-{key}", daemon=True).start()
 

@@ -23,6 +23,16 @@ def status(s):
 
 
 def message(error):
+    code = getattr(error, "code", None)
+    if code in {
+        "OperationStoppedError",
+        "SequenceStoppedError",
+        "MeasurementAbortedError",
+    }:
+        return "Run interrupted. Check Maintenance before continuing."
+    if code:
+        return error.detail
+    # Older, already running engines return only text.
     kind, sep, reason = str(error).partition(": ")
     if sep and kind.endswith("Error"):
         if kind in {"OperationStoppedError", "SequenceStoppedError"}:
